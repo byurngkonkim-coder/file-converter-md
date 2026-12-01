@@ -47,3 +47,18 @@ def test_repeated_margin_lines_found_and_body_kept():
 
 def test_header_on_two_pages_is_not_repeated():
     assert "CustomsGuideBookHeader" not in repeated_margin_lines(_doc_with_running_header(pages=2))
+
+
+def test_bullet_variants_are_not_headings():
+    for t in ("○ 의의", "◯ 의의", "ㅇ 감면대상", "o 의의"):
+        assert heading_level(t, 20, 10, in_title_region=True) == 0, t
+
+
+def test_running_header_with_page_number_is_repeated():
+    doc = fitz.open()
+    for i in range(4):
+        p = doc.new_page(width=595, height=842)
+        p.insert_text((60, 40), f"{i + 10} Customs Guide For Investors", fontsize=9)
+        p.insert_text((60, 400), f"Body text of page {i + 1} is unique here.", fontsize=10)
+    rep = repeated_margin_lines(doc)
+    assert is_repeated_margin_block("13 Customs Guide For Investors", rep)

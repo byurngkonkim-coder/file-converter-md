@@ -18,12 +18,18 @@ _MARGIN_ZONE = 0.12     # 쪽 위·아래 12%
 _MIN_REPEAT_PAGES = 3
 
 _SENTENCE_END_RE = re.compile(r"(?:다|요|음|함|임)[.]$|[.,;:]$")
-_BULLET_START_RE = re.compile(r"^[-•·※*▶▷◦▪■□●○◆◇☞→]")
+# 글머리표로 시작하는 줄은 제목이 아니다 — '○ 의의' 의 ○ 는 PDF 에서 ◯·ㅇ·o 로도 나온다(14번)
+_BULLET_START_RE = re.compile(r"^(?:[-•·※*▶▷◦▪■□●○◯◆◇☞→❍]|[ㅇoO0]\s)")
 _NOT_TITLE_RE = re.compile(r"^[\d\s.,\-–~/()%]+$|^https?://|^www\.")
 
 
 def norm_line(s: str) -> str:
     return re.sub(r"[^가-힣A-Za-z0-9]", "", s)
+
+
+def _norm_repeat(s: str) -> str:
+    """반복 줄 비교용 — 숫자도 뺀다('12 외국투자가를 위한 통관가이드'의 쪽 번호가 쪽마다 달라서)."""
+    return re.sub(r"[^가-힣A-Za-z]", "", s)
 
 
 def block_font_sizes(page: Any) -> dict[int, float]:
@@ -79,7 +85,7 @@ def heading_level(text: str, size: float, body_size: float, in_title_region: boo
 
 
 def repeated_margin_lines(doc: Any) -> set[str]:
-    """쪽 위·아래 가장자리에서 3쪽 이상 똑같이 되풀이되는 줄(글자·숫자만 남긴 꼴)."""
+    """쪽 가장자리에서 3쪽 이상 똑같이 되풀이되는 줄(한글·영문만 남긴 꼴 — 쪽 번호가 붙어도 같은 줄)."""
     seen: Counter = Counter()
     for page in doc:
         h, w = page.rect.height, page.rect.width
@@ -91,8 +97,8 @@ def repeated_margin_lines(doc: Any) -> set[str]:
             if (b[3] <= h * _MARGIN_ZONE or b[1] >= h * (1 - _MARGIN_ZONE)
                     or b[2] <= w * _MARGIN_ZONE or b[0] >= w * (1 - _MARGIN_ZONE)):
                 for ln in b[4].splitlines():
-                    n = norm_line(ln)
-                    if len(n) >= 4 and not n.isdigit():
+                    n = _norm_repeat(ln)
+                    if len(n) >= 4:
                         lines.add(n)
         seen.update(lines)
     return {ln for ln, c in seen.items() if c >= _MIN_REPEAT_PAGES}
@@ -100,6 +106,6 @@ def repeated_margin_lines(doc: Any) -> set[str]:
 
 def is_repeated_margin_block(text: str, repeated: set[str]) -> bool:
     """블록의 모든 줄이 반복 머리글이면 True."""
-    lines = [norm_line(ln) for ln in text.splitlines()]
+    lines = [_norm_repeat(ln) for ln in text.splitlines()]
     lines = [ln for ln in lines if ln]
     return bool(lines) and all(ln in repeated for ln in lines)

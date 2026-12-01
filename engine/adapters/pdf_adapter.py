@@ -268,6 +268,7 @@ class DocContext:
 
 
 _LOW_TEXT_CHARS = 50
+_MARGIN_MAX_CHARS = 30
 _OCR_IF_LAYER_CHARS_UNDER = 120
 
 
@@ -395,7 +396,8 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
             # (04 p9: 양식 옆 본문 글자를 aside_text 로 봐서 주소·담당자가 사라졌다)
             at_edge = (by1 <= page_h * 0.12 or by0 >= page_h * 0.88
                        or bx1 <= page_w * 0.12 or bx0 >= page_w * 0.88)
-            if at_edge and _in_any(margin_rects, bcx, bcy) and len(btext) <= 80:
+            # 길게 적힌 가장자리 글(면책 문구 등, 09번)은 본문으로 남긴다 — 짧은 머리글·쪽 번호만 뺀다
+            if at_edge and _in_any(margin_rects, bcx, bcy) and len(btext) <= _MARGIN_MAX_CHARS:
                 continue
 
         # 표 영역과 겹치는지 체크 (중심점 기준)

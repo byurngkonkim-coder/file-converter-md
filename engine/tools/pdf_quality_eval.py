@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 import fitz  # noqa: E402
 
 from core import toc_headings  # noqa: E402
-from core.pdf_headings import norm_line, repeated_margin_lines  # noqa: E402
+from core.pdf_headings import _norm_repeat as norm_repeat, norm_line, repeated_margin_lines  # noqa: E402
 
 _WORD_RE = re.compile(r"[가-힣A-Za-z]{2,}")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
@@ -89,7 +89,7 @@ def measure(pdf: Path, md_path: Path) -> dict:
     pdf_text = "\n".join(page_texts)
     # 반복 머리글·바닥글·쪽 옆 탭은 변환기가 일부러 지우므로, 그 줄을 뺀 원문과도 대조한다
     rep = repeated_margin_lines(doc)
-    pdf_text_body = "\n".join(ln for ln in pdf_text.splitlines() if _norm(ln) not in rep)
+    pdf_text_body = "\n".join(ln for ln in pdf_text.splitlines() if norm_repeat(ln) not in rep)
     fm, body = _split_md(md_path.read_text(encoding="utf-8"))
 
     headings = [ln.lstrip("#").strip() for ln in body.splitlines() if re.match(r"^#{1,6} ", ln)]
