@@ -19,6 +19,20 @@
 3. **가독성 정제 후처리 (`core/text_postprocessor.py`)**:
    - 단락 내 불필요 하드 줄바꿈 결합, 하이픈 분절 어절 복원, 비가시 문자 정리.
    - 페이지 구분 텍스트(`### 페이지 N` 등)를 배제하여 문맥 연결성 및 단락 흐름 극대화.
+   - PDF는 쪽이 시작하는 자리에 숨김 주석 `<!-- p.N -->`을 넣어 원본 쪽을 찾을 수 있게 한다(미리보기에는 안 보임). 쪽 경계에서 이어지는 문단은 끊지 않는다.
+3-1. **PDF 구조 복원 (2026-12-01, `docs/intents/2026-12-01-PDF변환품질개선.md`)**:
+   - 영역 분류(RapidLayout PP-DocLayoutV3, `core/layout_regions.py`)로 머리글·바닥글·쪽 번호·쪽 옆 탭을 빼고, 3쪽 이상 반복되는 머리글 줄도 지운다.
+   - 장·절 제목: 본문 글자 크기보다 큰 짧은 줄과 제목 영역을 `###`(장)·`####`(절)·`#####`로 표시한다(`core/pdf_headings.py`).
+   - 그림·도해: 영역 안 글자를 본문에서 빼 **도해 블록**으로 모으고 양식/흐름도/도표/장식으로 나눈다. 장식이 아니면 그림을 `<MD파일명>_images/pN_k.png`로 저장해 연결한다. 글자 레이어가 없는 그림은 RapidOCR로 읽어 「글자(OCR·참고용)」로 적는다. `STEP 1…n` 일렬 흐름은 순서 목록으로 만든다(`core/figure_blocks.py`).
+     ```markdown
+     > [도해 p.10 — 흐름도]
+     > 순서: 1. 수출 물품 HS 코드 확인 → 2. 원산지결정기준 및 협정관세율 확인 → …
+     > ![p10-1](<파일명_images/p10_1.png>)
+     ```
+   - 그림·도해가 있거나 글자 50자 미만 쪽이 있으면 「추출 품질 및 검토 사항」에 쪽 목록을 적고, 그림·도해가 있으면 `review_required: true`로 둔다.
+   - 메타데이터: 제목은 표지의 가장 큰 글자를 먼저 쓰고 누리집 주소·발간등록번호·자료번호 줄은 건너뛴다. 작성·시행일자는 본문의 발행 줄 → 파일명 순으로 찾고 없으면 `미상`(변환 시각을 넣지 않는다). `created`·`converted`는 이 PC 날짜.
+   - `rapid-layout`이 없거나 모델을 못 읽으면 영역 분류 없이 변환하고 검토 사항에 「영역 분류 꺼짐」을 적는다. 모델 파일(`pp_doc_layoutv3.onnx`, 약 124MB)은 첫 실행 때 인터넷에서 받아 `rapid_layout/models/`에 둔다 — 인터넷이 없는 PC로 옮길 때는 이 파일을 같은 위치에 복사한다.
+   - 품질 측정: `python -X utf8 tools/pdf_quality_eval.py --pdf-dir <PDF폴더> --md-dir <MD폴더> --out <결과.json>` (전후 비교 `--compare 이전.json 이후.json`).
 4. **엄격한 OKF YAML Front Matter 규격**:
    - 프롬프트 100% 준수 (2공백 들여쓰기, 고유 ID, 카테고리, 키워드, 개체명, OCR 신뢰도, 상태, 오류 로그).
 5. **표준 Markdown 본문 템플릿 및 저장소 분리**:
@@ -49,7 +63,11 @@ d:\백업\utility\파일형식변환기_MD\
 │   ├── metadata_extractor.py  # 제목, 범주, 키워드, 개체명, 요약 자동 추출
 │   ├── frontmatter_builder.py # OKF 규격 YAML Front Matter 조립 및 유효성 검증
 │   ├── markdown_formatter.py  # Markdown 본문 표준 템플릿 조립기
-│   ├── batch_runner.py        # 배치 실행 엔진, 중복 파일명 회피, 결과 보고서 관리
+│   ├── batch_runner.py        # 배치 실행 엔진, 중복 파일명 회피, 결과 보고서 관리, 그림 PNG 저장
+│   ├── layout_regions.py      # 쪽 영역 분류 (RapidLayout PP-DocLayoutV3)
+│   ├── pdf_headings.py        # PDF 장·절 제목 판별, 반복 머리글 찾기
+│   ├── figure_blocks.py       # 그림·도해 분류와 도해 블록, 일렬 흐름 순서 목록
+│   ├── toc_headings.py        # 차례 항목 읽기 (01_OCR·MyOCR 과 같은 파일 — 고칠 때 세 곳을 함께)
 │   └── ocr_worker.py          # RapidOCR(ONNX 기반 PP-OCR) 독립 워커 프로세스
 ├── adapters/                  # 포맷별 독립 변환 어댑터
 │   ├── __init__.py            # 어댑터 레지스트리 및 엔진 라우터 (auto, markitdown, native)
@@ -66,7 +84,10 @@ d:\백업\utility\파일형식변환기_MD\
 ├── tests/                     # 자체 검증 및 테스트
 │   ├── __init__.py
 │   ├── test_korean_spacing_corrector.py # 한글 교정기 회귀 테스트 (세 프로그램 공통 내용)
-│   └── test_converter.py      # E2E 및 단위 테스트 스위트 (7개 항목 무결성 검증)
+│   ├── test_converter.py      # E2E 및 단위 테스트 스위트 (7개 항목 무결성 검증)
+│   └── test_*.py              # 쪽 표시·메타데이터·영역 분류·제목·그림 블록 점검 (실행: python -X utf8 -m pytest tests -q)
+├── tools/
+│   └── pdf_quality_eval.py    # PDF→MD 품질 측정 (낱말·숫자 일치율, 쪽 표시, 제목, 그림, 반복 머리글, 메타데이터)
 ├── 결과_MD/                   # 순수 변환 결과 Markdown 파일 전용 저장소
 └── 변환리포트/                 # 변환 실행 보고서 및 이력 전용 저장소
 ```

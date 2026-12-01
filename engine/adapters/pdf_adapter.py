@@ -342,8 +342,8 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
         for tab in tabs:
             # 흐름도·양식 그림 영역 안에서 잡힌 '표'는 도형 칸을 표로 잘못 본 것 — 도해 블록이 맡는다
             tcx, tcy = (tab.bbox[0] + tab.bbox[2]) / 2, (tab.bbox[1] + tab.bbox[3]) / 2
+            # 표 자리를 막지 않는다 — 그림 안 글자는 도해 블록으로, 그림 밖 글자는 본문으로 간다
             if any(f.contains(tcx, tcy) for f in figs):
-                tab_rects.append(tab.bbox)
                 continue
             tab_rects.append(tab.bbox)
             grid = tab.extract()
@@ -391,7 +391,11 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
             # 반복 머리글·바닥글, 영역 분류가 본 쪽 가장자리(머리글·쪽 번호·옆 탭)
             if is_repeated_margin_block(btext, ctx.repeated):
                 continue
-            if _in_any(margin_rects, bcx, bcy) and len(btext) <= 80:
+            # 영역 분류가 가장자리 글자로 본 블록이라도 실제로 쪽 가장자리에 있을 때만 뺀다
+            # (04 p9: 양식 옆 본문 글자를 aside_text 로 봐서 주소·담당자가 사라졌다)
+            at_edge = (by1 <= page_h * 0.12 or by0 >= page_h * 0.88
+                       or bx1 <= page_w * 0.12 or bx0 >= page_w * 0.88)
+            if at_edge and _in_any(margin_rects, bcx, bcy) and len(btext) <= 80:
                 continue
 
         # 표 영역과 겹치는지 체크 (중심점 기준)

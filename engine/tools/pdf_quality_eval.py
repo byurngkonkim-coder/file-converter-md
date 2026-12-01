@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT))
 import fitz  # noqa: E402
 
 from core import toc_headings  # noqa: E402
+from core.pdf_headings import norm_line, repeated_margin_lines  # noqa: E402
 
 _WORD_RE = re.compile(r"[가-힣A-Za-z]{2,}")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
@@ -38,7 +39,7 @@ _LOW_TEXT = 50
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"[^가-힣A-Za-z0-9]", "", s)
+    return norm_line(s)
 
 
 def _match_ratio(src: list[str], dst: list[str]) -> float:
@@ -86,6 +87,9 @@ def measure(pdf: Path, md_path: Path) -> dict:
     doc = fitz.open(pdf)
     page_texts = [p.get_text() for p in doc]
     pdf_text = "\n".join(page_texts)
+    # 반복 머리글·바닥글·쪽 옆 탭은 변환기가 일부러 지우므로, 그 줄을 뺀 원문과도 대조한다
+    rep = repeated_margin_lines(doc)
+    pdf_text_body = "\n".join(ln for ln in pdf_text.splitlines() if _norm(ln) not in rep)
     fm, body = _split_md(md_path.read_text(encoding="utf-8"))
 
     headings = [ln.lstrip("#").strip() for ln in body.splitlines() if re.match(r"^#{1,6} ", ln)]
@@ -117,6 +121,7 @@ def measure(pdf: Path, md_path: Path) -> dict:
         "text_pages": sum(1 for t in page_texts if t.strip()),
         "low_text_pages": sum(1 for t in page_texts if len(t.strip()) < _LOW_TEXT),
         "word_match": _match_ratio(_WORD_RE.findall(pdf_text), _WORD_RE.findall(body)),
+        "word_match_body": _match_ratio(_WORD_RE.findall(pdf_text_body), _WORD_RE.findall(body)),
         "number_match": _match_ratio(_NUM_RE.findall(pdf_text), _NUM_RE.findall(body)),
         "page_marks": len(_PAGE_MARK_RE.findall(body)),
         "headings": len(body_headings),
@@ -164,15 +169,18 @@ def _print(rows: list[dict]) -> None:
 def compare(before: Path, after: Path) -> None:
     b = {r["file"]: r for r in json.loads(before.read_text(encoding="utf-8"))}
     a = {r["file"]: r for r in json.loads(after.read_text(encoding="utf-8"))}
-    print("파일 | 낱말 전→후(차) | 숫자 전→후 | 쪽표지 | 제목 전→후 | 차례복원 | 그림 | 가짜표 전→후 | 반복머리글 전→후")
+    print("파일 | 낱말 전→후(차) | 머리글 뺀 낱말 전→후(차) | 숫자 전→후 | 쪽표지 | 제목 전→후 | 차례복원 | 그림 | 가짜표 전→후 | 반복머리글 전→후")
     for f, ra in a.items():
         rb = b.get(f)
         if not rb:
             continue
         dw = ra["word_match"] - rb["word_match"]
-        flag = " ⚠" if dw < -0.01 else ""
+        wb_b, wb_a = rb.get("word_match_body", rb["word_match"]), ra.get("word_match_body", ra["word_match"])
+        dwb = wb_a - wb_b
+        flag = " ⚠" if dwb < -0.01 else ""
         print(
-            f"{f[:2]} | {rb['word_match']:.3f}→{ra['word_match']:.3f} ({dw:+.3f}){flag} | "
+            f"{f[:2]} | {rb['word_match']:.3f}→{ra['word_match']:.3f} ({dw:+.3f}) | "
+            f"{wb_b:.3f}→{wb_a:.3f} ({dwb:+.3f}){flag} | "
             f"{rb['number_match']:.3f}→{ra['number_match']:.3f} | {ra['page_marks']}/{ra['text_pages']} | "
             f"{rb['headings']}→{ra['headings']} | {ra['toc_found']}/{ra['toc_entries']} | {ra['image_links']} | "
             f"{rb['fake_tables']}→{ra['fake_tables']} | {rb['repeated_header_lines']}→{ra['repeated_header_lines']}"

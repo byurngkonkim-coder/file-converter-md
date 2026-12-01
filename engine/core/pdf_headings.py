@@ -82,12 +82,14 @@ def repeated_margin_lines(doc: Any) -> set[str]:
     """쪽 위·아래 가장자리에서 3쪽 이상 똑같이 되풀이되는 줄(글자·숫자만 남긴 꼴)."""
     seen: Counter = Counter()
     for page in doc:
-        h = page.rect.height
+        h, w = page.rect.height, page.rect.width
         lines = set()
         for b in page.get_text("blocks"):
             if len(b) >= 7 and b[6] != 0:
                 continue
-            if b[3] <= h * _MARGIN_ZONE or b[1] >= h * (1 - _MARGIN_ZONE):
+            # 위·아래 머리글·바닥글, 왼쪽·오른쪽 가장자리 탭('PART 02. …')
+            if (b[3] <= h * _MARGIN_ZONE or b[1] >= h * (1 - _MARGIN_ZONE)
+                    or b[2] <= w * _MARGIN_ZONE or b[0] >= w * (1 - _MARGIN_ZONE)):
                 for ln in b[4].splitlines():
                     n = norm_line(ln)
                     if len(n) >= 4 and not n.isdigit():
