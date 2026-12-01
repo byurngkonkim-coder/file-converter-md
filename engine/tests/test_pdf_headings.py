@@ -62,3 +62,26 @@ def test_running_header_with_page_number_is_repeated():
         p.insert_text((60, 400), f"Body text of page {i + 1} is unique here.", fontsize=10)
     rep = repeated_margin_lines(doc)
     assert is_repeated_margin_block("13 Customs Guide For Investors", rep)
+
+
+def test_toc_entries_become_headings_after_toc_pages():
+    from core.pdf_headings import apply_toc_headings
+    body = "\n".join([
+        "<!-- p.2 -->", "수출신고가 무엇인가요? 3", "1. 수입통관은 이렇게 하세요 5",
+        "<!-- p.3 -->", "수출신고가 무엇인가요?", "본문 문장입니다.",
+        "<!-- p.5 -->", "1. 수입통관은 이렇게 하세요", "> 글자: 수출신고가 무엇인가요?",
+    ])
+    entries = [{"title": "수출신고가 무엇인가요?", "level": 1}, {"title": "1. 수입통관은 이렇게 하세요", "level": 1}]
+    out, n = apply_toc_headings(body, entries, [2])
+    lines = out.split("\n")
+    assert n == 2
+    assert lines[1] == "수출신고가 무엇인가요? 3"                 # 차례 쪽은 그대로
+    assert lines[4] == "### 수출신고가 무엇인가요?"
+    assert lines[7] == "#### 1. 수입통관은 이렇게 하세요"
+    assert lines[8].startswith("> 글자:")                        # 도해 블록은 그대로
+
+
+def test_toc_headings_keep_existing_headings():
+    from core.pdf_headings import apply_toc_headings
+    out, n = apply_toc_headings("<!-- p.3 -->\n#### 수입통관 안내", [{"title": "수입통관 안내", "level": 1}], [2])
+    assert n == 0 and out.endswith("#### 수입통관 안내")

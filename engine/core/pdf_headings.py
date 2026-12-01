@@ -104,6 +104,47 @@ def repeated_margin_lines(doc: Any) -> set[str]:
     return {ln for ln, c in seen.items() if c >= _MIN_REPEAT_PAGES}
 
 
+_NUMBERED_RE = re.compile(r"^\s*(?:\d{1,2}[.)]?|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\.?|[❶-❿➊-➓①-⑳])\s")
+_PAGE_MARK_LINE_RE = re.compile(r"^<!-- p\.(\d+) -->$")
+_MIN_TOC_KEY = 4
+
+
+def apply_toc_headings(body: str, entries: list[dict], toc_pages: list[int]) -> tuple[str, int]:
+    """차례 항목과 글자가 같은 본문 줄을 제목으로 바꾼다 — 글자 크기로 못 잡은 장·절 제목 보완.
+
+    entries·toc_pages: toc_headings.extract_toc_text 결과. 차례 쪽 뒤에서만, 차례 순서대로 찾는다.
+    번호로 시작하는 항목('1. …', 'Ⅲ. …')은 '####', 나머지는 '###'. 이미 제목인 줄은 건드리지 않는다.
+    반환: (바뀐 본문, 새로 붙인 제목 수)
+    """
+    if not entries:
+        return body, 0
+    lines = body.split("\n")
+    start = 0
+    last_toc = max(toc_pages) if toc_pages else 0
+    for i, ln in enumerate(lines):
+        m = _PAGE_MARK_LINE_RE.match(ln)
+        if m and int(m.group(1)) > last_toc:
+            start = i
+            break
+    keys = [(_norm_repeat(ln.lstrip("#")), i) for i, ln in enumerate(lines)]
+    cursor, added = start, 0
+    for e in entries:
+        key = _norm_repeat(e["title"])
+        if len(key) < _MIN_TOC_KEY:
+            continue
+        for k, i in keys[cursor:]:
+            ln = lines[i]
+            if k != key or ln.startswith((">", "|", "<!--", "!")):
+                continue
+            if not ln.startswith("#"):
+                level = 4 if _NUMBERED_RE.match(ln) else 3
+                lines[i] = "#" * level + " " + " ".join(ln.split())
+                added += 1
+            cursor = i + 1
+            break
+    return "\n".join(lines), added
+
+
 def is_repeated_margin_block(text: str, repeated: set[str]) -> bool:
     """블록의 모든 줄이 반복 머리글이면 True."""
     lines = [_norm_repeat(ln) for ln in text.splitlines()]
