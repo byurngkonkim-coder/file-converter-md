@@ -33,8 +33,8 @@ from core.pdf_headings import _norm_repeat as norm_repeat, clean_toc_entries, no
 
 _WORD_RE = re.compile(r"[가-힣A-Za-z]{2,}")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
-_PAGE_MARK_RE = re.compile(r"^<!-- p\.(\d+) -->$", re.M)
-_TEMPLATE_HEADINGS = ("문서 개요", "본문 내용", "표 및 데이터", "추출 품질 및 검토 사항", "원본 정보")
+_PAGE_MARK_RE = re.compile(r"^<!-- p\.(\d+)(?: · 책 \d+쪽)? -->$", re.M)
+_TEMPLATE_HEADINGS = ("문서 개요", "본문 내용", "표 및 데이터", "추출 품질 및 검토 사항", "원본 정보", "장·절 목차 (자동 생성)")
 _LOW_TEXT = 50
 
 

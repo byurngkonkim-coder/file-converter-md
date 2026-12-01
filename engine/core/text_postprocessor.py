@@ -37,16 +37,22 @@ _BLOCK_START = re.compile(
 )
 
 # 쪽 표시 — 원본 PDF 쪽 번호를 숨김 주석으로 남긴다 (미리보기에는 안 보이고 AI·검색은 읽는다)
-_PAGE_MARK_RE = re.compile(r"^<!-- p\.\d+ -->$")
+_PAGE_MARK_RE = re.compile(r"^<!-- p\.\d+(?: · 책 \d+쪽)? -->$")
 
 
-def page_mark(page_no: int) -> str:
+def page_mark(page_no: int, offset: int | None = None) -> str:
+    """쪽 표시. offset(책 쪽 − PDF 쪽)이 있으면 인쇄된 책 쪽도 적는다: <!-- p.12 · 책 10쪽 -->"""
+    if offset is not None and page_no + offset > 0:
+        return f"<!-- p.{page_no} · 책 {page_no + offset}쪽 -->"
     return f"<!-- p.{page_no} -->"
 
 
 def _is_protected_line(line: str, in_figure_block: bool) -> bool:
     """정제 규칙이 손대면 안 되는 줄 — 쪽 표시와 도해 블록('> [도해 …' 으로 시작해 '>' 줄이 이어지는 묶음)."""
+    # 쪽 표시·도해 자리표시·Markdown 표 줄('|---|' 구분 줄은 글자가 없어 잡음 줄로 지워졌다)
     if _PAGE_MARK_RE.match(line) or line.startswith("[[FIG:"):
+        return True
+    if line.startswith("|") and line.rstrip().endswith("|"):
         return True
     if line.startswith("> [도해 "):
         return True
@@ -350,7 +356,8 @@ def rejoin_page_boundary_paragraphs(prev_text: str, next_text: str) -> str:
     return prev + "\n\n" + nxt
 
 
-def join_pages_with_marks(pages: list[tuple[int, str]], dehyphenate: bool = False) -> str:
+def join_pages_with_marks(pages: list[tuple[int, str]], dehyphenate: bool = False,
+                          offset: int | None = None) -> str:
     """쪽별 글을 잇고, 쪽이 시작하는 자리에 쪽 표시(<!-- p.N -->)를 한 줄로 넣는다.
 
     쪽 경계에서 문단이 이어지면(rejoin_page_boundary_paragraphs 판정) 문장을 끊지 않도록
@@ -362,7 +369,7 @@ def join_pages_with_marks(pages: list[tuple[int, str]], dehyphenate: bool = Fals
         text = text.strip()
         if not text:
             continue
-        mark = page_mark(page_no)
+        mark = page_mark(page_no, offset)
         if not body:
             body = mark + "\n" + text
             continue

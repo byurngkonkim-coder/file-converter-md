@@ -52,3 +52,14 @@ def test_figure_block_lines_are_not_rewritten():
     text = "앞 문단입니다.\n\n" + block + "\n\n뒤 문단입니다."
     assert block in refine_plain_content(text)
     assert block in postprocess_markdown(text)
+
+
+def test_page_mark_with_book_page():
+    body = join_pages_with_marks([(12, "본문 문장입니다.")], offset=-2)
+    assert body.startswith("<!-- p.12 · 책 10쪽 -->")
+    assert postprocess_markdown(body).startswith("<!-- p.12 · 책 10쪽 -->")
+
+
+def test_table_separator_survives_refine():
+    t = "| 장·절 | 쪽 |\n|---|---|\n| 제목 | 3 |"
+    assert refine_plain_content(t) == t

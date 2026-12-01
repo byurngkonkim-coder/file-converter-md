@@ -23,7 +23,8 @@ from adapters.ocr_adapter import OcrAdapter
 from core import figure_blocks as fb
 from core import layout_regions as lr
 from core import noise_rules, toc_headings
-from core.pdf_headings import (apply_toc_headings, block_font_sizes, clean_toc_entries, body_font_size, heading_level,
+from core.pdf_headings import (apply_toc_headings, block_font_sizes, clean_toc_entries, printed_page_offset,
+                               section_table, body_font_size, heading_level,
                                is_repeated_margin_block, repeated_margin_lines, strip_repeated_lines)
 from core.text_cleaner import rows_to_table, tidy
 from core.text_postprocessor import join_pages_with_marks, postprocess_markdown
@@ -298,6 +299,7 @@ def _finish_figures(doc: Any, figures: list) -> list:
         f.kind = fb.classify(f)
         if f.kind != fb.KIND_DECOR:
             f.png = fb.render_png(doc[f.page_no - 1], f)
+    fb.assign_names([f for f in figures if f.kind != fb.KIND_DECOR])
     return figures
 
 
@@ -331,6 +333,7 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
     title_regions = [r for r in regions if r.kind in lr.TITLE_KINDS]
     figs = fb.find_figures(page, page_no, regions) if ctx is not None else []
     sizes = block_font_sizes(page) if ctx is not None else {}
+    caps: list[tuple] = []          # 그림 제목 후보 (y0, y1, x0, x1, 글자, 제목인가)
 
     tab_rects = []
     page_elements = []
@@ -422,6 +425,9 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
             )
             if level:
                 btext = "#" * level + " " + " ".join(btext.split())
+            in_fig_title = any(r.kind == "figure_title" and r.contains(bcx, bcy) for r in regions)
+            caps.append((by0, by1, bx0, bx1, btext.lstrip("#").strip(),
+                         bool(level) or in_fig_title or fb.is_caption_text(btext)))
 
         page_elements.append({
             "x0": bx0,
@@ -441,6 +447,7 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
         if ctx is not None:
             fig.words = [w for w in page.get_text("words") if fig.contains((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)]
             fig.flow = fb.linear_flow(fig.words)
+            fig.caption = fb.pick_caption(fig.rect, caps)
             ctx.figures.append(fig)
         x0, y0, x1, y1 = fig.rect
         page_elements.append({
@@ -694,7 +701,8 @@ class PdfAdapter(BaseAdapter):
             if not is_scan and total_chars > 0:
                 # 텍스트 레이어 정상 추출 완료: 쪽 표시(<!-- p.N -->)를 넣어 잇는다.
                 # 쪽 경계에서 이어지는 문단은 끊지 않고 표시를 그 문단 앞에 둔다
-                body = join_pages_with_marks(pages_extracted)
+                book_offset = printed_page_offset(doc)          # 책 쪽 − PDF 쪽 (같거나 규칙이 없으면 None)
+                body = join_pages_with_marks(pages_extracted, offset=book_offset)
                 final_body = postprocess_markdown(tidy(body))
 
                 # 그림·도해: 분류하고 자리표시를 도해 블록으로 바꾼다(정제가 끝난 뒤에 넣어 블록 글자를 보존)
@@ -704,6 +712,10 @@ class PdfAdapter(BaseAdapter):
                 toc_entries, toc_pages = toc_headings.extract_toc_text([p.get_text() for p in doc])
                 toc_entries = clean_toc_entries(toc_entries, title_hint)
                 final_body, _ = apply_toc_headings(final_body, toc_entries, toc_pages)
+                # 본문 앞에 장·절 목차 표(쪽 범위) — 필요한 절만 골라 읽게
+                table = section_table(final_body, book_offset, skip_pages=toc_pages)
+                if table:
+                    final_body = table + "\n\n" + final_body
 
                 low_pages = [n for n, p in enumerate(doc, start=1) if len(p.get_text().strip()) < _LOW_TEXT_CHARS]
                 kept = [f for f in figures if f.kind != fb.KIND_DECOR]

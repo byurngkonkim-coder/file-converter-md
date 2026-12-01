@@ -48,6 +48,8 @@ class Figure:
     png: bytes = b""
     kind: str = ""
     flow: list[str] = field(default_factory=list)                  # 일렬 흐름 순서 목록
+    caption: str = ""                                              # 그림 제목(그림 제목 줄 또는 바로 위 제목)
+    name: str = ""                                                 # 저장 파일 이름(문서 안에서 겹치지 않게 정함)
 
     @property
     def token(self) -> str:
@@ -55,7 +57,7 @@ class Figure:
 
     @property
     def file_name(self) -> str:
-        return f"p{self.page_no}_{self.index}.png"
+        return self.name or f"p{self.page_no}_{self.index}.png"
 
     def contains(self, x: float, y: float) -> bool:
         x0, y0, x1, y1 = self.rect
@@ -120,6 +122,60 @@ def find_figures(page: Any, page_no: int, regions: list[lr.Region]) -> list[Figu
             has_table=any(_overlap(rect, t) >= 0.5 for t in tables),
         ))
     return figs
+
+
+_CAPTION_RE = re.compile(r"^\s*(?:【\s*)?(?:\[|<|〈)?\s*(?:그림|표|도표|사진|Figure|Fig\.?)\s*[\d\-.]*")
+_CAPTION_ABOVE = 60     # 그림 위 이만큼(pt) 안의 제목 줄
+_CAPTION_BELOW = 40     # 그림 아래 이만큼(pt) 안의 제목 줄
+_CAPTION_MAX = 50
+
+
+def is_caption_text(text: str) -> bool:
+    return bool(_CAPTION_RE.match(text))
+
+
+def pick_caption(rect: tuple, cands: list[tuple]) -> str:
+    """그림 제목 고르기. cands: (y0, y1, x0, x1, 글자, 제목인가) — 같은 쪽 본문 블록.
+
+    1) 그림 바로 위·아래의 '그림·표' 제목 줄  2) 그림 위쪽에서 가장 가까운 장·절 제목.
+    """
+    x0, y0, x1, y1 = rect
+
+    def h_overlap(c) -> bool:
+        return min(x1, c[3]) - max(x0, c[2]) > 0
+
+    near = [c for c in cands if is_caption_text(c[4]) and h_overlap(c)
+            and (0 <= y0 - c[1] <= _CAPTION_ABOVE or 0 <= c[0] - y1 <= _CAPTION_BELOW)]
+    if near:
+        best = min(near, key=lambda c: min(abs(y0 - c[1]), abs(c[0] - y1)))
+        return _clean_caption(best[4])
+    above = [c for c in cands if c[5] and c[1] <= y0 + 5]
+    if above:
+        return _clean_caption(max(above, key=lambda c: c[1])[4])
+    return ""
+
+
+def _clean_caption(t: str) -> str:
+    t = " ".join(t.lstrip("#").split())
+    t = re.sub(r"^【\s*(.*?)\s*】\s*", r"\1 ", t).strip()
+    return t[:_CAPTION_MAX]
+
+
+def file_stem(caption: str, max_len: int = 24) -> str:
+    """파일 이름에 쓸 제목 — 한글·영문·숫자만 남기고 '_' 로 잇는다."""
+    return re.sub(r"[^가-힣A-Za-z0-9]+", "_", caption).strip("_")[:max_len].strip("_")
+
+
+def assign_names(figs: list[Figure]) -> None:
+    """저장 파일 이름: p146_사전송금_흐름도.png. 제목이 없거나 이름이 겹치면 순번을 붙인다."""
+    used: set[str] = set()
+    for f in figs:
+        stem = file_stem(f.caption)
+        name = f"p{f.page_no}_{stem}.png" if stem else f"p{f.page_no}_{f.index}.png"
+        if name in used:
+            name = f"p{f.page_no}_{f.index}_{stem}.png" if stem else f"p{f.page_no}_{f.index}.png"
+        used.add(name)
+        f.name = name
 
 
 def render_png(page: Any, fig: Figure) -> bytes:
@@ -200,7 +256,7 @@ def render_block(fig: Figure) -> str:
     texts = [" ".join(t.split()) for t, _ in fig.items if t.strip()]
     if fig.kind == KIND_DECOR:
         return "\n\n".join(texts)
-    lines = [f"> [도해 p.{fig.page_no} — {fig.kind}]"]
+    lines = [f"> [도해 p.{fig.page_no} — {fig.kind}]" + (f" {fig.caption}" if fig.caption else "")]
     if fig.flow:
         lines.append("> 순서: " + " → ".join(f"{i}. {t}" for i, t in enumerate(fig.flow, start=1)))
     elif texts:
@@ -208,7 +264,8 @@ def render_block(fig: Figure) -> str:
     if fig.ocr_text.strip() and len(re.sub(r"\s", "", fig.ocr_text)) > sum(len(re.sub(r"\s", "", t)) for t in texts):
         ocr = " / ".join(ln.strip() for ln in fig.ocr_text.splitlines() if ln.strip())
         lines.append("> 글자(OCR·참고용): " + ocr)
-    lines.append(f"> ![p{fig.page_no}-{fig.index}](<{IMG_DIR_TOKEN}/{fig.file_name}>)")
+    alt = (fig.caption or f"p{fig.page_no}-{fig.index}").replace("[", "(").replace("]", ")")
+    lines.append(f"> ![{alt}](<{IMG_DIR_TOKEN}/{fig.file_name}>)")
     return "\n".join(lines)
 
 

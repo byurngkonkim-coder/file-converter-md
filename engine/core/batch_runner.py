@@ -50,7 +50,8 @@ import unicodedata
 from core.config import APP_DIR, DEFAULT_OUT_DIR, DEFAULT_REPORT_DIR, SUPPORTED_EXTENSIONS
 
 
-_PAGE_MARK_LINE_RE = re.compile(r"(?m)^<!-- p\.\d+ -->\n?|^> .*\n?")   # 쪽 표시·도해 블록 줄
+# 메타데이터 분석에서 뺄 줄: 쪽 표시·도해 블록·장 절 목차 표
+_PAGE_MARK_LINE_RE = re.compile(r"(?m)^<!-- p\.\d+(?: · 책 \d+쪽)? -->\n?|^> .*\n?|^### 장·절 목차 \(자동 생성\)\n?|^\|.*\|\n?")
 
 
 def normalize_path(path_str: str) -> Path:

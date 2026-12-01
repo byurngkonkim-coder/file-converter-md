@@ -98,3 +98,25 @@ def test_sample_pages(key, page_no, expected):
     if key == "07":
         flow = next(f for f in figs if f.kind == fb.KIND_FLOW).flow
         assert len(flow) == 5 and flow[0].startswith("수출 물품")
+
+
+def test_pick_caption_prefers_figure_title_then_heading():
+    cands = [
+        (100, 112, 50, 300, "제1절 송금방식", True),
+        (180, 190, 60, 200, "【 그림 4-1 】 INCOTERMS 11가지 조건", True),
+    ]
+    assert fb.pick_caption((50, 200, 400, 500), cands) == "그림 4-1 INCOTERMS 11가지 조건"
+    assert fb.pick_caption((50, 400, 400, 600), cands[:1]) == "제1절 송금방식"
+    assert fb.pick_caption((50, 50, 400, 90), cands) == ""
+
+
+def test_assign_names_uses_caption_and_dedupes():
+    figs = [fb.Figure(page_no=146, index=1, rect=(0, 0, 1, 1), caption="사전송금 흐름도"),
+            fb.Figure(page_no=146, index=2, rect=(0, 0, 1, 1), caption="사전송금 흐름도"),
+            fb.Figure(page_no=150, index=1, rect=(0, 0, 1, 1))]
+    fb.assign_names(figs)
+    assert [f.file_name for f in figs] == ["p146_사전송금_흐름도.png", "p146_2_사전송금_흐름도.png", "p150_1.png"]
+    figs[0].kind = fb.KIND_FLOW
+    block = fb.render_block(figs[0])
+    assert block.splitlines()[0] == "> [도해 p.146 — 흐름도] 사전송금 흐름도"
+    assert "![사전송금 흐름도](<" in block

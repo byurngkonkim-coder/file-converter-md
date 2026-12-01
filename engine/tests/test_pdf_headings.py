@@ -109,3 +109,52 @@ def test_toc_heading_found_again_when_cursor_passed():
     ents = [{"title": "1. 수입통관은 이렇게 하세요", "level": 1}, {"title": "수입통관 안내", "level": 1}]
     out, n = apply_toc_headings(body, ents, [2])
     assert n == 2 and "### 수입통관 안내" in out
+
+
+def test_section_table_with_page_ranges_and_book_pages():
+    from core.pdf_headings import section_table
+    body = "\n".join([
+        "<!-- p.10 · 책 8쪽 -->", "### 제1절 송금방식", "본문",
+        "<!-- p.12 · 책 10쪽 -->", "#### 1. 사전송금", "본문",
+        "<!-- p.15 · 책 13쪽 -->", "### 제2절 추심", "본문",
+        "<!-- p.17 · 책 15쪽 -->", "본문",
+    ])
+    t = section_table(body, offset=-2)
+    assert "| 장·절 | PDF 쪽 | 책 쪽 |" in t
+    assert "| 제1절 송금방식 | 10~14 | 8~12 |" in t
+    assert "| 　└ 1. 사전송금 | 12~14 | 10~12 |" in t
+    assert "| 제2절 추심 | 15~17 | 13~15 |" in t
+
+
+def test_section_table_without_offset_and_empty():
+    from core.pdf_headings import section_table
+    assert "| 제목 | 3 |" in section_table("<!-- p.3 -->\n### 제목\n본문")
+    assert section_table("<!-- p.3 -->\n본문") == ""
+
+
+def test_printed_page_offset_from_footer_numbers():
+    from core.pdf_headings import printed_page_offset
+    doc = fitz.open()
+    for i in range(6):
+        p = doc.new_page(width=595, height=842)
+        p.insert_text((60, 400), "Body text", fontsize=10)
+        p.insert_text((60, 820), f"{i - 1} • Customs", fontsize=9)     # PDF 1쪽 = 책 -1쪽 … → 차이 −2
+    assert printed_page_offset(doc) == -2
+
+
+def test_emphasis_sentence_fragments_are_not_headings():
+    assert heading_level("수출신고 전에 반드시 관계기관에 사전 수출허가를", 20, 10) == 0
+    assert heading_level("수출신고서를 작성합니다. (관련서류는 3년간 보관)", 20, 10) == 0
+    assert heading_level("수출요건확인은 무엇인가요?", 20, 10) == 3
+
+
+def test_section_table_skips_toc_pages():
+    from core.pdf_headings import section_table
+    t = section_table("<!-- p.3 -->\n### CONTENTS\n<!-- p.4 -->\n### 본문 제목\n본문", skip_pages=[3])
+    assert "CONTENTS" not in t and "| 본문 제목 | 4 |" in t
+
+
+def test_fragment_starting_with_particle_and_contents_label():
+    assert heading_level("으로 처리하는 시스템", 20, 10) == 0
+    assert heading_level("CONTENTS CONTENTS", 20, 10) == 0
+    assert heading_level("2024 수출희망기업을 위한 수출길라잡이", 20, 10) == 3

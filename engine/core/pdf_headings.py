@@ -20,6 +20,8 @@ _MIN_REPEAT_PAGES = 3
 _SENTENCE_END_RE = re.compile(r"(?:다|요|음|함|임)[.]$|[.,;:]$")
 # 글머리표로 시작하는 줄은 제목이 아니다 — '○ 의의' 의 ○ 는 PDF 에서 ◯·ㅇ·o 로도 나온다(14번)
 _BULLET_START_RE = re.compile(r"^(?:[-•·※*▶▷◦▪■□●○◯◆◇☞→❍]|[ㅇoO0]\s)")
+# 조사로 끝나거나 조사로 시작하는 줄 = 문장 조각. '이·가·고·서·도' 는 '길라잡이·투자가' 같은 낱말 끝과 겹쳐 뺀다
+_PARTICLE_END_RE = re.compile(r"(?:을|를|은|는|의|에|와|과|으로|등)$|^(?:으로|을|를|은|는|에|의|와|과)\s|^(?:CONTENTS|차례|목차)\b")
 _NOT_TITLE_RE = re.compile(r"^[\d\s.,\-–~/()%]+$|^https?://|^www\.")
 
 
@@ -74,6 +76,9 @@ def heading_level(text: str, size: float, body_size: float, in_title_region: boo
         return 0
     if _NOT_TITLE_RE.search(t) or _BULLET_START_RE.match(t) or _SENTENCE_END_RE.search(t):
         return 0
+    # 강조용 큰 글씨 문장 조각(04번 '…사전 수출허가를', '…작성합니다. (관련서류…)')은 제목이 아니다
+    if _PARTICLE_END_RE.search(t) or re.search(r"[다요]\.\s", t):
+        return 0
     if not re.search(r"[가-힣A-Za-z]{2,}", t):
         return 0
     ratio = (size / body_size) if body_size else 1.0
@@ -104,8 +109,83 @@ def repeated_margin_lines(doc: Any) -> set[str]:
     return {ln for ln, c in seen.items() if c >= _MIN_REPEAT_PAGES}
 
 
+_PRINTED_NO_RE = re.compile(r"^(\d{1,4})$|^(\d{1,4})\s*[•·|ㅣ]\s|[•·|ㅣ]\s*(\d{1,4})$")
+_MIN_OFFSET_SHARE = 0.5
+
+
+def printed_page_offset(doc: Any) -> int | None:
+    """책에 인쇄된 쪽 번호 − PDF 쪽 번호. 쪽 가장자리의 번호('10', '10 • 관세청')에서 가장 흔한 차이를 쓴다.
+
+    절반 이상의 쪽에서 같은 차이가 나오고 그 차이가 0 이 아닐 때만 돌려준다(0 이면 책 쪽 = PDF 쪽).
+    실측(2026-12-01): 04번 −2(85%), 14번 −2(96%). 펼침면 PDF(08번) 등 규칙이 없으면 None.
+    """
+    n = len(doc)
+    if not n:
+        return None
+    offs: Counter = Counter()
+    for i, page in enumerate(doc, start=1):
+        h = page.rect.height
+        found = None
+        for b in page.get_text("blocks"):
+            if b[3] <= h * _MARGIN_ZONE or b[1] >= h * (1 - _MARGIN_ZONE):
+                for ln in b[4].splitlines():
+                    m = _PRINTED_NO_RE.search(ln.strip())
+                    if m:
+                        found = int(next(g for g in m.groups() if g)) - i
+                        break
+            if found is not None:
+                break
+        if found is not None:
+            offs[found] += 1
+    if not offs:
+        return None
+    off, cnt = offs.most_common(1)[0]
+    return off if off != 0 and cnt / n >= _MIN_OFFSET_SHARE else None
+
+
+def section_table(body: str, offset: int | None = None, max_rows: int = 120,
+                  skip_pages: list[int] | None = None) -> str:
+    """본문 장·절 제목(###·####)과 쪽 범위로 '장·절 목차' 표를 만든다. 제목이 없으면 빈 문자열.
+
+    쪽은 제목 앞의 가장 가까운 쪽 표시에서 읽는다. 끝 쪽 = 같거나 높은 단계의 다음 제목이 시작하는 쪽 − 1
+    (다음 제목이 같은 쪽이면 시작 쪽). 행이 max_rows 를 넘으면 '###' 만 싣는다.
+    """
+    page = 0
+    items = []          # (단계, 제목, 시작 쪽)
+    last_page = 0
+    for ln in body.split("\n"):
+        m = _PAGE_MARK_LINE_RE.match(ln)
+        if m:
+            page = int(m.group(1))
+            last_page = max(last_page, page)
+            continue
+        h = re.match(r"^(#{3,4}) (.+)$", ln)
+        if h and page and page not in (skip_pages or ()):      # 차례 쪽의 제목은 싣지 않는다
+            items.append((len(h.group(1)), h.group(2).strip(), page))
+    if not items:
+        return ""
+    if len(items) > max_rows:
+        items = [it for it in items if it[0] == 3][:max_rows]
+        if not items:
+            return ""
+    rows = []
+    for k, (level, title, start) in enumerate(items):
+        nxt = next((s for lv, _, s in items[k + 1:] if lv <= level), None)
+        end = last_page if nxt is None else max(start, nxt - 1)
+        span = f"{start}" if end == start else f"{start}~{end}"
+        cell = ("　└ " if level == 4 else "") + title.replace("|", "\\|")
+        if offset is not None:
+            b0, b1 = start + offset, end + offset
+            book = (f"{b0}" if b0 == b1 else f"{b0}~{b1}") if b0 > 0 else "-"
+            rows.append(f"| {cell} | {span} | {book} |")
+        else:
+            rows.append(f"| {cell} | {span} |")
+    head = "| 장·절 | PDF 쪽 | 책 쪽 |\n|---|---|---|" if offset is not None else "| 장·절 | 쪽 |\n|---|---|"
+    return "### 장·절 목차 (자동 생성)\n\n" + head + "\n" + "\n".join(rows)
+
+
 _NUMBERED_RE = re.compile(r"^\s*(?:\d{1,2}[.)]?|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+\.?|[❶-❿➊-➓①-⑳])\s")
-_PAGE_MARK_LINE_RE = re.compile(r"^<!-- p\.(\d+) -->$")
+_PAGE_MARK_LINE_RE = re.compile(r"^<!-- p\.(\d+)(?: · 책 \d+쪽)? -->$")
 _MIN_TOC_KEY = 4
 
 
