@@ -21,7 +21,7 @@ from adapters.base import BaseAdapter, ConversionResult, ScannedDocumentSkipped
 from adapters.ocr_adapter import OcrAdapter
 from core import noise_rules
 from core.text_cleaner import rows_to_table, tidy
-from core.text_postprocessor import postprocess_markdown, rejoin_page_boundary_paragraphs
+from core.text_postprocessor import join_pages_with_marks, postprocess_markdown
 from core.korean_spacing_corrector import refine_korean_text
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -74,6 +74,24 @@ _BOUND_START = {"며", "으며", "니", "으니", "니까", "지만", "면서", 
 
 # 색인 항목: 낱말 뒤에 쪽번호(들)로 끝나는 줄 — 'teams, 141, 157-158'·'프레더릭 테일러 518, 627'
 _INDEX_ENTRY_RE = re.compile(r"[가-힣A-Za-z)]\s*,?\s+\d{1,4}(?:[-–~]\d{1,4})?(?:\s*,\s*\d{1,4}(?:[-–~]\d{1,4})?)*\s*$")
+
+
+def cover_title_hint(page: Any, max_chars: int = 80) -> str:
+    """표지 쪽에서 가장 큰 글자로 적힌 줄들을 위에서 아래로 이어 제목 후보로 돌려준다.
+
+    본문 첫 줄은 자료번호·누리집 주소인 경우가 많아(14건 중 5건) 제목으로 쓰기 어렵다.
+    """
+    lines = []
+    for block in page.get_text("dict").get("blocks", []):
+        for line in block.get("lines", []):
+            text = "".join(s["text"] for s in line["spans"]).strip()
+            if len(text) >= 2:
+                lines.append((max(s["size"] for s in line["spans"]), line["bbox"][1], text))
+    if not lines:
+        return ""
+    biggest = max(size for size, _, _ in lines)
+    big = sorted((y, text) for size, y, text in lines if size >= biggest * 0.6)
+    return re.sub(r"\s+", " ", " ".join(text for _, text in big)).strip()[:max_chars]
 
 
 def _starts_bound(text: str) -> bool:
@@ -532,6 +550,7 @@ class PdfAdapter(BaseAdapter):
                 pages_extracted.append((p_num, p_text))
 
             page_count = len(doc)
+            title_hint = cover_title_hint(doc[0]) if page_count else ""
             # 페이지당 평균 글자 수가 20자 미만이면 스캔 PDF로 간주하고 OCR 수행
             is_scan = (total_chars / max(1, page_count)) < 20
 
@@ -541,28 +560,16 @@ class PdfAdapter(BaseAdapter):
                 )
 
             if not is_scan and total_chars > 0:
-                # 텍스트 레이어 정상 추출 완료: 페이지 마커 없이 문맥 연속 결합
-                merged_body_parts = []
-                for p_num, p_text in pages_extracted:
-                    p_text_clean = p_text.strip()
-                    if not p_text_clean:
-                        continue
-                    if not merged_body_parts:
-                        merged_body_parts.append(p_text_clean)
-                    else:
-                        prev = merged_body_parts[-1].rstrip()
-                        if any(prev.endswith(ch) for ch in (".", "!", "?", "…", ":", ";")):
-                            merged_body_parts.append("\n\n" + p_text_clean)
-                        else:
-                            merged_body_parts.append(" " + p_text_clean)
-
-                body = "".join(merged_body_parts)
+                # 텍스트 레이어 정상 추출 완료: 쪽 표시(<!-- p.N -->)를 넣어 잇는다.
+                # 쪽 경계에서 이어지는 문단은 끊지 않고 표시를 그 문단 앞에 둔다
+                body = join_pages_with_marks(pages_extracted)
                 final_body = postprocess_markdown(tidy(body))
 
                 return ConversionResult(
                     body=final_body,
                     tables="",
                     pages=pages_extracted,
+                    title_hint=title_hint,
                     conversion_method="native",
                     ocr_required=False,
                     ocr_confidence="unknown",
@@ -602,24 +609,9 @@ class PdfAdapter(BaseAdapter):
                 # 문서 전체를 봐야 하는 규칙(깨진 머리글·명언 그룹)은 쪽을 잇기 전에
                 page_texts = apply_ocr_page_rules(page_texts)
 
-                ocr_pages = []
-                merged_ocr_parts = []
-
-                for p_num, p_txt in enumerate(page_texts, start=1):
-                    p_txt = p_txt.strip()
-                    ocr_pages.append((p_num, p_txt))
-                    if p_txt:
-                        if not merged_ocr_parts:
-                            merged_ocr_parts.append(p_txt)
-                        else:
-                            # D-13 규칙 기반 페이지 경계 단락 재결합 (문장 완결 시 \n\n, 미완결 시 부드러운 연결)
-                            prev_ocr = merged_ocr_parts[-1].rstrip()
-                            if prev_ocr.endswith("-"):
-                                merged_ocr_parts[-1] = prev_ocr[:-1] + p_txt
-                            else:
-                                merged_ocr_parts[-1] = rejoin_page_boundary_paragraphs(prev_ocr, p_txt)
-
-                ocr_body = "\n\n".join(merged_ocr_parts)
+                ocr_pages = [(p_num, p_txt.strip()) for p_num, p_txt in enumerate(page_texts, start=1)]
+                # D-13 규칙 기반 쪽 경계 단락 재결합 + 쪽 표시(<!-- p.N -->)
+                ocr_body = join_pages_with_marks(ocr_pages, dehyphenate=True)
                 final_ocr_body = apply_ocr_text_rules(postprocess_markdown(tidy(ocr_body)))
 
                 mean_score = sum(avg_scores) / len(avg_scores) if avg_scores else 0.0

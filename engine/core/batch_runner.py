@@ -49,6 +49,9 @@ import unicodedata
 from core.config import APP_DIR, DEFAULT_OUT_DIR, DEFAULT_REPORT_DIR, SUPPORTED_EXTENSIONS
 
 
+_PAGE_MARK_LINE_RE = re.compile(r"(?m)^<!-- p\.\d+ -->\n?")
+
+
 def normalize_path(path_str: str) -> Path:
     """윈도우 경로 문자열의 따옴표, 공백, 역슬래시 및 유니코드를 정규화하여 절대경로 Path 객체로 반환합니다.
 
@@ -246,14 +249,16 @@ def convert_one_file(
     res.body = refine_plain_content(res.body)
 
     # 3. 메타데이터 분석 및 추출 (OKF_지식위키 SSOT 규격 연동)
-    combined_content = res.body + "\n" + res.tables
-    title = extract_title(res.body, src.name, hint=res.title_hint)
+    # 쪽 표시(<!-- p.N -->)는 제목·요약·태그 추출에 끼지 않게 뺀 글로 분석한다
+    meta_body = _PAGE_MARK_LINE_RE.sub("", res.body)
+    combined_content = meta_body + "\n" + res.tables
+    title = extract_title(meta_body, src.name, hint=res.title_hint)
     # 발행 줄은 보통 문서 맨 앞·맨 뒤(판권)에 있다
     written_date = res.doc_date or extract_doc_date(res.body[:3000] + "\n" + res.body[-3000:], src.name)
     language = detect_language(combined_content)
     is_eng = is_english_content(path=str(src), text=combined_content, title=title)
     category = detect_category(combined_content, src.name, path=str(src))
-    summary = extract_summary(res.body)
+    summary = extract_summary(meta_body)
     tags = build_tags(combined_content, title=title, category=category, is_eng=is_eng, limit=10)
     entities = extract_entities(combined_content)
     doc_type = "english_learning" if is_eng else "document"

@@ -293,7 +293,10 @@ def build_tags(text: str, title: str = "", category: str = "", is_eng: bool = Fa
         # 조사가 붙은 낱말은 조사를 뗀다(기업지원을 → 기업지원). '이·가·은·의'는 명사 끝과 겹쳐 떼지 않는다
         if re.fullmatch(r'[가-힣]{4,}', t):
             t = re.sub(r'(?:을|를|는|에서|으로|에게)$', '', t)
-        if not (t and 1 < len(t) <= 25 and t not in STOP_TAGS and t.lower() not in _URL_TAGS):
+        if not (t and 1 < len(t) <= 25 and t not in STOP_TAGS and t.lower() not in STOP_TAGS and t.lower() not in _URL_TAGS):
+            return
+        # 서술어로 끝나는 어절은 태그가 아니다(있습니다·확인하세요)
+        if re.search(r'(?:습니다|입니다|합니다|됩니다|하세요|세요|하기|하여)$', t):
             return
         # 조사나 어미로 끝나는 단어 걸러내기 (한다, 했다, 있는, 등의 불용 토큰 차단)
         if re.search(r'(한다|했다|이다|였다|있다|없다|하고|되고|하며|되며|은|는|이|가|을|를|에|의|로|으로)$', t) and len(t) <= 3:

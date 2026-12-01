@@ -31,8 +31,26 @@ _BLOCK_START = re.compile(
     r"\s*>\s|"                 # 인용문 (>)
     r"\s*\||"                  # 표 (|)
     r"\s*```|"                 # 코드 블록 (```)
+    r"\s*<!--|"                # 숨김 주석 (쪽 표시 <!-- p.N -->)
+    r"\s*!\[|"                 # 그림 연결 (![..](..))
     r"\s*[-*_]{3,}\s*$)"       # 수평선 (---, *** 등)
 )
+
+# 쪽 표시 — 원본 PDF 쪽 번호를 숨김 주석으로 남긴다 (미리보기에는 안 보이고 AI·검색은 읽는다)
+_PAGE_MARK_RE = re.compile(r"^<!-- p\.\d+ -->$")
+
+
+def page_mark(page_no: int) -> str:
+    return f"<!-- p.{page_no} -->"
+
+
+def _is_protected_line(line: str, in_figure_block: bool) -> bool:
+    """정제 규칙이 손대면 안 되는 줄 — 쪽 표시와 도해 블록('> [도해 …' 으로 시작해 '>' 줄이 이어지는 묶음)."""
+    if _PAGE_MARK_RE.match(line):
+        return True
+    if line.startswith("> [도해 "):
+        return True
+    return in_figure_block and line.startswith(">")
 
 # 비가시 유니코드 문자 (BOM, ZWSP, ZWNJ, ZWJ, WORD JOINER 등)
 _INVISIBLE_CHARS = re.compile(r"[\ufeff\u200b\u200c\u200d\u2060]")
@@ -332,8 +350,68 @@ def rejoin_page_boundary_paragraphs(prev_text: str, next_text: str) -> str:
     return prev + "\n\n" + nxt
 
 
+def join_pages_with_marks(pages: list[tuple[int, str]], dehyphenate: bool = False) -> str:
+    """쪽별 글을 잇고, 쪽이 시작하는 자리에 쪽 표시(<!-- p.N -->)를 한 줄로 넣는다.
+
+    쪽 경계에서 문단이 이어지면(rejoin_page_boundary_paragraphs 판정) 문장을 끊지 않도록
+    표시를 그 문단 앞에 둔다. 글자가 없는 쪽은 표시를 넣지 않는다.
+    dehyphenate: 앞쪽이 '-' 로 끝나면 붙임표를 떼고 바로 잇는다(OCR 경로의 줄 끝 붙임표).
+    """
+    body = ""
+    for page_no, text in pages:
+        text = text.strip()
+        if not text:
+            continue
+        mark = page_mark(page_no)
+        if not body:
+            body = mark + "\n" + text
+            continue
+        if dehyphenate and body.endswith("-"):
+            body, glue = body[:-1], ""
+        else:
+            joined = rejoin_page_boundary_paragraphs(body, text)
+            if joined.startswith(body + "\n\n"):
+                body = body + "\n\n" + mark + "\n" + text
+                continue
+            glue = joined[len(body):len(joined) - len(text)]
+        # 앞쪽 마지막 문단과 이어진다 — 표시는 그 문단 앞, 이미 있는 표시들 뒤
+        cut = body.rfind("\n\n")
+        head, last = (body[:cut + 2], body[cut + 2:]) if cut >= 0 else ("", body)
+        lines = last.split("\n")
+        k = 0
+        while k < len(lines) and _PAGE_MARK_RE.match(lines[k]):
+            k += 1
+        body = head + "\n".join(lines[:k] + [mark] + lines[k:]) + glue + text
+    return body
+
+
 def refine_plain_content(content: str) -> str:
-    """일반 텍스트 단락에 대해 정제 규칙들을 순차적으로 적용합니다."""
+    """일반 텍스트 단락에 대해 정제 규칙들을 순차적으로 적용합니다.
+
+    쪽 표시와 도해 블록 줄은 그대로 두고, 그 사이 글만 정제한다.
+    """
+    out: list[str] = []
+    buf: list[str] = []
+    in_fig = False
+
+    def flush():
+        if buf:
+            out.append(_refine_segment("\n".join(buf)))
+            buf.clear()
+
+    for line in content.split("\n"):
+        if _is_protected_line(line, in_fig):
+            flush()
+            out.append(line)
+            in_fig = line.startswith(">")
+        else:
+            in_fig = False
+            buf.append(line)
+    flush()
+    return "\n".join(out)
+
+
+def _refine_segment(content: str) -> str:
     content = normalize_unicode_and_invisible(content)
     content = fix_hyphenated_words(content)
     content = clean_ocr_artifacts(content)

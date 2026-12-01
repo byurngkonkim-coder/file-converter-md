@@ -90,3 +90,15 @@ def test_tags_strip_particles():
 def test_tags_keep_nouns_ending_like_particles():
     tags = build_tags("본문 내용입니다.", title="수출길라잡이 국가 평가")
     assert "수출길라잡이" in tags
+
+
+def test_tags_drop_predicates_and_uppercase_stopwords():
+    tags = build_tags("본문 내용입니다.", title="PART 성실신고 있습니다 확인하세요")
+    assert tags == ["성실신고"]
+
+
+def test_page_mark_is_not_used_as_title():
+    from core.batch_runner import _PAGE_MARK_LINE_RE
+    body = "<!-- p.1 -->\nVol. 09\n본문"
+    title = extract_title(_PAGE_MARK_LINE_RE.sub("", body), "07_한국원산지정보원_초보 수출기업 FTA 활용 가이드(2025.11).pdf", hint="Vol. 09")
+    assert "p.1" not in title and "FTA 활용 가이드" in title
