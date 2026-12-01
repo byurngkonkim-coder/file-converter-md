@@ -109,6 +109,31 @@ _PAGE_MARK_LINE_RE = re.compile(r"^<!-- p\.(\d+) -->$")
 _MIN_TOC_KEY = 4
 
 
+_LABEL_ONLY_RE = re.compile(r"^(?:PART|CHAPTER|SECTION|CONTENTS|차례|목차)\s*\d*$", re.IGNORECASE)
+_SENTENCE_TAIL_RE = re.compile(r"(?:니다|습니다|및|하여|하고|들을|으로|에서|을|를|이며)$")
+
+
+def clean_toc_entries(entries: list[dict], doc_title: str = "") -> list[dict]:
+    """차례 읽기(toc_headings)가 잘못 읽은 항목을 거른다 — 공통 파일은 고치지 않고 여기서 거른다.
+
+    빼는 것: 'PART' 같은 표지 낱말만 있는 항목, 안내문 문장 조각(02번 '…정리하였습니다'),
+    문서 제목과 같은 항목(05번 'FTA 원산지증명서 기관발급 가이드북').
+    """
+    title_key = _norm_repeat(doc_title)
+    out = []
+    for e in entries:
+        t = " ".join(e["title"].split())
+        key = _norm_repeat(t)
+        if len(key) < _MIN_TOC_KEY or _LABEL_ONLY_RE.match(t):
+            continue
+        if title_key and (key == title_key or key in title_key):
+            continue
+        if not _NUMBERED_RE.match(t + " ") and (_SENTENCE_TAIL_RE.search(t) or t.count(" ") >= 4):
+            continue
+        out.append(e)
+    return out
+
+
 def apply_toc_headings(body: str, entries: list[dict], toc_pages: list[int]) -> tuple[str, int]:
     """차례 항목과 글자가 같은 본문 줄을 제목으로 바꾼다 — 글자 크기로 못 잡은 장·절 제목 보완.
 
@@ -126,22 +151,32 @@ def apply_toc_headings(body: str, entries: list[dict], toc_pages: list[int]) -> 
         if m and int(m.group(1)) > last_toc:
             start = i
             break
-    keys = [(_norm_repeat(ln.lstrip("#")), i) for i, ln in enumerate(lines)]
+    keys = [_norm_repeat(ln.lstrip("#")) for ln in lines]
+
+    def find(key: str, lo: int) -> int | None:
+        for i in range(lo, len(lines)):
+            if keys[i] == key and not lines[i].startswith((">", "|", "<!--", "!")):
+                return i
+        return None
+
     cursor, added = start, 0
     for e in entries:
         key = _norm_repeat(e["title"])
         if len(key) < _MIN_TOC_KEY:
             continue
-        for k, i in keys[cursor:]:
-            ln = lines[i]
-            if k != key or ln.startswith((">", "|", "<!--", "!")):
+        # 차례 순서대로 찾되, 앞 항목이 엉뚱한 뒤쪽 줄에 걸려 지나쳤으면 처음부터 다시 찾는다(14번 장 표지)
+        i = find(key, cursor)
+        if i is None:
+            i = find(key, start)
+            if i is None:
                 continue
-            if not ln.startswith("#"):
-                level = 4 if _NUMBERED_RE.match(ln) else 3
-                lines[i] = "#" * level + " " + " ".join(ln.split())
-                added += 1
+        else:
             cursor = i + 1
-            break
+        ln = lines[i]
+        if not ln.startswith("#"):
+            level = 4 if _NUMBERED_RE.match(ln.lstrip("▶▷■□●○◆◇ ")) else 3
+            lines[i] = "#" * level + " " + " ".join(ln.split())
+            added += 1
     return "\n".join(lines), added
 
 

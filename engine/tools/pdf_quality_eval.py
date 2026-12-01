@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 import fitz  # noqa: E402
 
 from core import toc_headings  # noqa: E402
-from core.pdf_headings import _norm_repeat as norm_repeat, norm_line, repeated_margin_lines  # noqa: E402
+from core.pdf_headings import _norm_repeat as norm_repeat, clean_toc_entries, norm_line, repeated_margin_lines  # noqa: E402
 
 _WORD_RE = re.compile(r"[가-힣A-Za-z]{2,}")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
@@ -97,6 +97,7 @@ def measure(pdf: Path, md_path: Path) -> dict:
     body_headings = [h for h in headings[1:] if h not in _TEMPLATE_HEADINGS]
 
     entries, _toc_pages = toc_headings.extract_toc_text(page_texts)
+    entries = clean_toc_entries(entries, doc_title)
     # 번호('1.'·'Ⅲ.')는 제목 앞이나 뒤로 갈라져 나오기도 해서(14번 '성실신고는 … 필수입니다 1') 글자만 비교한다
     heading_norms = [norm_repeat(h) for h in body_headings]
     toc_found = 0

@@ -23,7 +23,7 @@ from adapters.ocr_adapter import OcrAdapter
 from core import figure_blocks as fb
 from core import layout_regions as lr
 from core import noise_rules, toc_headings
-from core.pdf_headings import (apply_toc_headings, block_font_sizes, body_font_size, heading_level,
+from core.pdf_headings import (apply_toc_headings, block_font_sizes, clean_toc_entries, body_font_size, heading_level,
                                is_repeated_margin_block, repeated_margin_lines, strip_repeated_lines)
 from core.text_cleaner import rows_to_table, tidy
 from core.text_postprocessor import join_pages_with_marks, postprocess_markdown
@@ -702,6 +702,7 @@ class PdfAdapter(BaseAdapter):
                 final_body = _fill_figure_blocks(final_body, figures)
                 # 글자 크기로 못 잡은 장·절 제목을 차례 항목과 대조해 보완한다
                 toc_entries, toc_pages = toc_headings.extract_toc_text([p.get_text() for p in doc])
+                toc_entries = clean_toc_entries(toc_entries, title_hint)
                 final_body, _ = apply_toc_headings(final_body, toc_entries, toc_pages)
 
                 low_pages = [n for n, p in enumerate(doc, start=1) if len(p.get_text().strip()) < _LOW_TEXT_CHARS]

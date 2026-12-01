@@ -92,3 +92,20 @@ def test_strip_repeated_lines_keeps_other_lines():
     rep = {"무역보험제도안내"}
     assert strip_repeated_lines("무역보험 제도안내\n5 -Ⅰ 단기수출보험(선적후)", rep) == "5 -Ⅰ 단기수출보험(선적후)"
     assert strip_repeated_lines("무역보험 제도안내", rep) == ""
+
+
+def test_clean_toc_entries_drops_misread_items():
+    from core.pdf_headings import clean_toc_entries
+    ents = [{"title": t, "level": 1} for t in (
+        "PART", "UNI-PASS 활용 준비", "증명의 총 7가지로 정리하였습니다", "기획영역은 무역을 시작하기 전 준비단계 및",
+        "❷ 인증/특허지원", "FTA 원산지증명서 기관발급 가이드북", "1. 수입통관은 이렇게 하세요")]
+    kept = [e["title"] for e in clean_toc_entries(ents, "FTA 원산지증명서 기관발급 가이드북")]
+    assert kept == ["UNI-PASS 활용 준비", "❷ 인증/특허지원", "1. 수입통관은 이렇게 하세요"]
+
+
+def test_toc_heading_found_again_when_cursor_passed():
+    from core.pdf_headings import apply_toc_headings
+    body = "<!-- p.3 -->\n수입통관 안내\n본문\n1. 수입통관은 이렇게 하세요\n<!-- p.9 -->\n수입통관 안내 문구 아님\n"
+    ents = [{"title": "1. 수입통관은 이렇게 하세요", "level": 1}, {"title": "수입통관 안내", "level": 1}]
+    out, n = apply_toc_headings(body, ents, [2])
+    assert n == 2 and "### 수입통관 안내" in out
