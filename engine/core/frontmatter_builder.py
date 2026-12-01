@@ -102,8 +102,11 @@ def build_frontmatter(
     u_time = updated_at or now_iso
 
     # 날짜 필드 정규화 (YYYY-MM-DD)
-    c_date = created_date or c_time[:10]
-    conv_date = converted_date or u_time[:10]
+    # created_at·updated_at 은 UTC(Z) 시각이지만, 날짜만 적는 칸은 이 PC 의 날짜로 적는다
+    # (UTC 날짜를 자르면 한국 시간 오전 변환분이 전날로 찍힌다)
+    today = dt.date.today().isoformat()
+    c_date = created_date or (c_time[:10] if created_at else today)
+    conv_date = converted_date or (u_time[:10] if updated_at else today)
 
     # 요약 필드 통일 (summary / description)
     final_summary = (summary or description or "문서 내용 요약 정보가 없습니다.").strip()

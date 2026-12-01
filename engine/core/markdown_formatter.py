@@ -31,9 +31,13 @@ def format_markdown_document(
     action_items: str = "없음",
     conversion_method: str = "native",
     created_at_str: str | None = None,
+    written_date: str | None = None,
 ) -> str:
-    """프롬프트 표준에 맞춘 Markdown 전체 본문을 구성합니다."""
-    date_now = created_at_str or dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    """프롬프트 표준에 맞춘 Markdown 전체 본문을 구성합니다.
+
+    written_date: 문서의 작성·시행일자(문서에서 찾은 값). 없으면 '미상' — 변환 시각을 넣지 않는다.
+    """
+    date_now = written_date or created_at_str or "미상"
 
     sections = []
 

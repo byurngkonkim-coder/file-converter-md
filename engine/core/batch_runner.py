@@ -33,6 +33,7 @@ from core.metadata_extractor import (
     extract_description,
     extract_entities,
     extract_summary,
+    extract_doc_date,
     extract_title,
     is_english_content,
 )
@@ -246,7 +247,9 @@ def convert_one_file(
 
     # 3. 메타데이터 분석 및 추출 (OKF_지식위키 SSOT 규격 연동)
     combined_content = res.body + "\n" + res.tables
-    title = extract_title(res.body, src.name)
+    title = extract_title(res.body, src.name, hint=res.title_hint)
+    # 발행 줄은 보통 문서 맨 앞·맨 뒤(판권)에 있다
+    written_date = res.doc_date or extract_doc_date(res.body[:3000] + "\n" + res.body[-3000:], src.name)
     language = detect_language(combined_content)
     is_eng = is_english_content(path=str(src), text=combined_content, title=title)
     category = detect_category(combined_content, src.name, path=str(src))
@@ -301,6 +304,7 @@ def convert_one_file(
         structural_damage_risk=res.structural_damage_risk,
         action_items=res.action_items,
         conversion_method=res.conversion_method,
+        written_date=written_date,
     )
 
     # 6. 최종 마크다운 가독성 후처리 (마크다운 구조 보존형 정제) 및 파일 기록

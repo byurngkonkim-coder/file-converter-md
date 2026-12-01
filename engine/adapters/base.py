@@ -29,6 +29,8 @@ class ConversionResult:
     structural_damage_risk: str = "낮음"
     action_items: str = "없음"
     extra_metadata: dict[str, Any] = field(default_factory=dict)
+    title_hint: str = ""                # 어댑터가 찾은 제목 후보(PDF 표지의 가장 큰 글자 등)
+    doc_date: str = ""                  # 문서 작성·시행일자(YYYY-MM-DD | YYYY-MM | YYYY). 비면 본문·파일명에서 찾는다
 
 
 class ScannedDocumentSkipped(Exception):

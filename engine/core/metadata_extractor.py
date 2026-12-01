@@ -94,6 +94,10 @@ def canonicalize(slug: str) -> str:
     """소문자 비교 기반 표준 태그 반환"""
     return SYNONYMS.get(slug.lower(), slug)
 
+# 누리집 주소 조각 — 태그로 쓰지 않는다
+_URL_TAGS = {'www', 'http', 'https', 'com', 'net', 'org', 'kr', 'go', 'or', 'co', 'html', 'htm'}
+
+
 def slugify_tag(s: str) -> str:
     """괄호 주석 및 특수문자 제거 후 태그 원형 정리"""
     s = strip_cite(s).strip()
@@ -182,11 +186,60 @@ def detect_category(text: str, filename: str, path: str = "") -> str:
     return "일반 지식 & 도구"
 
 # ── 제목 정밀 추출 ────────────────────────────────────────────────────────
-def extract_title(text: str, fallback_filename: str) -> str:
-    """인용 각주 제거, 구조 라벨/시리즈명 배제, 정규화된 최적의 문서 제목 추출."""
+_WEAK_TITLE_RE = re.compile(
+    r'www\.|https?://|\.(?:go|or|co)\.kr|\.com\b'      # 누리집 주소
+    r'|발간등록번호|ISBN|ISSN'                          # 서지 번호
+    r'|자료\s*\d{2}-\d+'                                # 자료 23-092
+    r'|^Vol\.?\s*\d+$'                                  # Vol. 09
+    r'|콜센터|고객센터|문의\s*[:：]'                    # 연락처 줄
+    r'|^\d[\d\s.\-/]*$',                                # 숫자뿐
+    re.IGNORECASE,
+)
+
+
+def is_weak_title(s: str) -> bool:
+    """문서 제목으로 쓰기 어려운 줄(누리집 주소·발간등록번호·자료번호·연락처 등)."""
+    s = (s or "").strip()
+    return len(s) <= 2 or bool(_WEAK_TITLE_RE.search(s))
+
+
+_DATE_RE = re.compile(r'(20\d{2})\s*[.년/\-]\s*(\d{1,2})\s*[.월/\-]?\s*(?:(\d{1,2})\s*[.일]?)?')
+_PUBLISH_RE = re.compile(r'발행일|발간일|발행|발간|인쇄|펴낸\s*날|시행일')
+_FILENAME_DATE_RE = re.compile(r'(?<!\d)(20\d{2})(?:[.\-](\d{1,2}))?(?!\d)')
+
+
+def extract_doc_date(text: str, filename: str) -> str:
+    """문서 작성·시행일자. 본문의 발행 줄 → 파일명 순으로 찾고, 없으면 '미상'.
+
+    변환 시각은 쓰지 않는다. 반환: 'YYYY-MM-DD' | 'YYYY-MM' | 'YYYY' | '미상'
+    """
+    for line in text.splitlines():
+        if not _PUBLISH_RE.search(line):
+            continue
+        m = _DATE_RE.search(line)
+        if m and 1 <= int(m.group(2)) <= 12:
+            y, mo, d = m.group(1), int(m.group(2)), m.group(3)
+            return f"{y}-{mo:02d}-{int(d):02d}" if d and 1 <= int(d) <= 31 else f"{y}-{mo:02d}"
+    m = _FILENAME_DATE_RE.search(Path(filename).stem)
+    if m:
+        mo = m.group(2)
+        return f"{m.group(1)}-{int(mo):02d}" if mo and 1 <= int(mo) <= 12 else m.group(1)
+    return "미상"
+
+
+def extract_title(text: str, fallback_filename: str, hint: str = "") -> str:
+    """인용 각주 제거, 구조 라벨/시리즈명 배제, 정규화된 최적의 문서 제목 추출.
+
+    hint: 어댑터가 찾은 제목 후보(PDF 표지의 가장 큰 글자 등). 쓸 만하면 그대로 쓴다.
+    """
+    hint = re.sub(r'\s+', ' ', hint or '').strip()
+    if hint and not is_weak_title(hint):
+        return hint
+
     # 1. 파일명 기반 정제 후보 생성 (예: Sample_스캔책_분석의힘.pdf -> 분석의힘)
     stem = Path(fallback_filename).stem
-    clean_stem = re.sub(r'^(?:Sample|sample|샘플)[_\s-]*', '', stem)
+    clean_stem = re.sub(r'^\d{1,3}_', '', stem)        # 01_KOTRA_… 의 순번
+    clean_stem = re.sub(r'^(?:Sample|sample|샘플)[_\s-]*', '', clean_stem)
     clean_stem = re.sub(r'^(?:스캔책|스캔|교재|자료)[_\s-]*', '', clean_stem)
     clean_stem = re.sub(r'^\d{4,8}[-_]?', '', clean_stem)
     clean_stem = re.sub(r'[-_]v?\d+(\.\d+)*$', '', clean_stem)
@@ -218,6 +271,9 @@ def extract_title(text: str, fallback_filename: str) -> str:
             continue
         if len(candidate) <= 2:
             continue
+        # 누리집 주소·발간등록번호 같은 줄이 맨 앞이면 본문에서 더 찾지 않고 파일명을 쓴다
+        if is_weak_title(candidate):
+            break
 
         # 유효한 후보 발견 시 반환
         return candidate
@@ -234,7 +290,10 @@ def build_tags(text: str, title: str = "", category: str = "", is_eng: bool = Fa
         if not t:
             return
         t = slugify_tag(t)
-        if not (t and 1 < len(t) <= 25 and t not in STOP_TAGS):
+        # 조사가 붙은 낱말은 조사를 뗀다(기업지원을 → 기업지원). '이·가·은·의'는 명사 끝과 겹쳐 떼지 않는다
+        if re.fullmatch(r'[가-힣]{4,}', t):
+            t = re.sub(r'(?:을|를|는|에서|으로|에게)$', '', t)
+        if not (t and 1 < len(t) <= 25 and t not in STOP_TAGS and t.lower() not in _URL_TAGS):
             return
         # 조사나 어미로 끝나는 단어 걸러내기 (한다, 했다, 있는, 등의 불용 토큰 차단)
         if re.search(r'(한다|했다|이다|였다|있다|없다|하고|되고|하며|되며|은|는|이|가|을|를|에|의|로|으로)$', t) and len(t) <= 3:
@@ -279,7 +338,8 @@ def build_tags(text: str, title: str = "", category: str = "", is_eng: bool = Fa
 
     # 3순위: 제목의 핵심 명사 추출
     if title:
-        title_tokens = re.findall(r'[가-힣A-Za-z0-9]{2,}', title)
+        title_wo_url = re.sub(r'\S*(?:www\.|https?://)\S*', ' ', title)
+        title_tokens = re.findall(r'[가-힣A-Za-z0-9]{2,}', title_wo_url)
         for tt in title_tokens:
             add(tt)
 
