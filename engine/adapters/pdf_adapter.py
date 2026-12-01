@@ -14,12 +14,16 @@ from __future__ import annotations
 import re
 import sys
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from adapters.base import BaseAdapter, ConversionResult, ScannedDocumentSkipped
 from adapters.ocr_adapter import OcrAdapter
+from core import figure_blocks as fb
+from core import layout_regions as lr
 from core import noise_rules
+from core.pdf_headings import block_font_sizes, body_font_size, heading_level, is_repeated_margin_block, repeated_margin_lines
 from core.text_cleaner import rows_to_table, tidy
 from core.text_postprocessor import join_pages_with_marks, postprocess_markdown
 from core.korean_spacing_corrector import refine_korean_text
@@ -113,7 +117,8 @@ def group_column_blocks_into_paragraphs(col_blocks: list[dict]) -> list[str]:
     prev_b = None
 
     for b in col_blocks:
-        if b.get("is_table", False):
+        # 표·도해 자리표시·장 절 제목은 앞뒤 문단과 잇지 않고 따로 둔다
+        if b.get("is_table", False) or b["text"].startswith("#"):
             if curr_lines:
                 paragraphs.append(" ".join(curr_lines))
                 curr_lines = []
@@ -253,10 +258,77 @@ def sort_band_blocks(blocks: list[dict], page_w: float) -> list[str]:
     return res
 
 
-def extract_pdf_page(page: Any) -> str:
-    """PDF 한 페이지에서 표와 다단 텍스트를 최적의 독서 순서로 추출."""
+@dataclass
+class DocContext:
+    """문서 전체를 보고 정한 값 — 쪽마다 extract_pdf_page 에 넘긴다(intent 2026-12-01 1단계)."""
+    body_size: float = 0.0                              # 본문 글자 크기
+    repeated: set = field(default_factory=set)          # 반복 머리글·바닥글 줄
+    use_layout: bool = True                             # 영역 분류(RapidLayout) 사용
+    figures: list = field(default_factory=list)         # 찾은 그림·도해(Figure) — 쪽 추출이 채운다
+
+
+_LOW_TEXT_CHARS = 50
+_OCR_IF_LAYER_CHARS_UNDER = 120
+
+
+def _finish_figures(doc: Any, figures: list) -> list:
+    """그림 파일이 대부분인 영역은 OCR 로 글자를 읽고, 종류를 정하고, 장식이 아니면 PNG 를 만든다."""
+    # 글자 레이어가 거의 없는 영역(그림 파일, 글자를 선으로 그린 도표)은 OCR 로 읽는다
+    raster = [f for f in figures
+              if sum(len(re.sub(r"\s", "", t)) for t, _ in f.items) < _OCR_IF_LAYER_CHARS_UNDER]
+    if raster:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="pdf_fig_"))
+        try:
+            paths = []
+            for f in raster:
+                p = tmp_dir / f"{f.page_no}_{f.index}.png"
+                p.write_bytes(fb.render_png(doc[f.page_no - 1], f))
+                paths.append(p)
+            results = OcrAdapter().perform_ocr_batch(paths)
+            for f, res in zip(raster, results or []):
+                f.ocr_text = (res or {}).get("text", "") or ""
+        except Exception:
+            pass
+        finally:
+            import shutil
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    for f in figures:
+        f.kind = fb.classify(f)
+        if f.kind != fb.KIND_DECOR:
+            f.png = fb.render_png(doc[f.page_no - 1], f)
+    return figures
+
+
+def _fill_figure_blocks(body: str, figures: list) -> str:
+    by_token = {f.token: f for f in figures}
+
+    def repl(m):
+        f = by_token.get(m.group(0))
+        return fb.render_block(f) if f else ""
+
+    body = fb.PLACEHOLDER_RE.sub(repl, body)
+    return re.sub(r"\n{3,}", "\n\n", body)
+
+
+def _in_any(rects, x: float, y: float) -> bool:
+    return any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in rects)
+
+
+def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
+    """PDF 한 페이지에서 표와 다단 텍스트를 최적의 독서 순서로 추출.
+
+    ctx 가 있으면 영역 분류로 머리글·바닥글·쪽 옆 탭을 빼고, 장·절 제목에 '###' 를 붙이고,
+    그림·도해 영역 글자를 본문 흐름에서 빼 도해 블록 자리표시([[FIG:쪽:순번]])로 둔다.
+    """
     page_w = page.rect.width
     page_h = page.rect.height
+    page_no = page.number + 1
+
+    regions = lr.detect(page) if (ctx and ctx.use_layout) else []
+    margin_rects = [r.rect for r in regions if r.kind in lr.MARGIN_KINDS]
+    title_regions = [r for r in regions if r.kind in lr.TITLE_KINDS]
+    figs = fb.find_figures(page, page_no, regions) if ctx is not None else []
+    sizes = block_font_sizes(page) if ctx is not None else {}
 
     tab_rects = []
     page_elements = []
@@ -268,6 +340,11 @@ def extract_pdf_page(page: Any) -> str:
     try:
         tabs = page.find_tables()
         for tab in tabs:
+            # 흐름도·양식 그림 영역 안에서 잡힌 '표'는 도형 칸을 표로 잘못 본 것 — 도해 블록이 맡는다
+            tcx, tcy = (tab.bbox[0] + tab.bbox[2]) / 2, (tab.bbox[1] + tab.bbox[3]) / 2
+            if any(f.contains(tcx, tcy) for f in figs):
+                tab_rects.append(tab.bbox)
+                continue
             tab_rects.append(tab.bbox)
             grid = tab.extract()
             if grid:
@@ -301,9 +378,23 @@ def extract_pdf_page(page: Any) -> str:
         if is_header_footer_noise(btext, by0, by1, page_h):
             continue
 
-        # 표 영역과 겹치는지 체크 (중심점 기준)
         bcx = (bx0 + bx1) / 2.0
         bcy = (by0 + by1) / 2.0
+
+        # 그림·도해 영역 안 글자 — 본문 흐름에서 빼 도해 블록으로 모은다 (표 판정보다 먼저)
+        fig = next((f for f in figs if f.contains(bcx, bcy)), None)
+        if fig is not None:
+            fig.items.append((btext, (bx0, by0, bx1, by1)))
+            continue
+
+        if ctx is not None:
+            # 반복 머리글·바닥글, 영역 분류가 본 쪽 가장자리(머리글·쪽 번호·옆 탭)
+            if is_repeated_margin_block(btext, ctx.repeated):
+                continue
+            if _in_any(margin_rects, bcx, bcy) and len(btext) <= 80:
+                continue
+
+        # 표 영역과 겹치는지 체크 (중심점 기준)
         in_tab = False
         for tr in tab_rects:
             if tr[0] - 5 <= bcx <= tr[2] + 5 and tr[1] - 5 <= bcy <= tr[3] + 5:
@@ -311,6 +402,15 @@ def extract_pdf_page(page: Any) -> str:
                 break
         if in_tab:
             continue
+
+        if ctx is not None:
+            level = heading_level(
+                btext, sizes.get(b[5], 0.0), ctx.body_size,
+                in_title_region=any(r.contains(bcx, bcy) for r in title_regions),
+                is_doc_title=any(r.kind == "doc_title" and r.contains(bcx, bcy) for r in title_regions),
+            )
+            if level:
+                btext = "#" * level + " " + " ".join(btext.split())
 
         page_elements.append({
             "x0": bx0,
@@ -323,6 +423,21 @@ def extract_pdf_page(page: Any) -> str:
             "h": by1 - by0,
             "text": btext,
             "is_table": False,
+        })
+
+    # 그림·도해 — 영역 자리에 자리표시를 둔다(독서 순서는 다른 블록과 같이 정해진다)
+    for fig in figs:
+        if ctx is not None:
+            fig.words = [w for w in page.get_text("words") if fig.contains((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)]
+            fig.flow = fb.linear_flow(fig.words)
+            ctx.figures.append(fig)
+        x0, y0, x1, y1 = fig.rect
+        page_elements.append({
+            "x0": x0, "y0": y0, "x1": x1, "y1": y1,
+            "cx": (x0 + x1) / 2.0, "cy": (y0 + y1) / 2.0,
+            "w": x1 - x0, "h": y1 - y0,
+            "text": fig.token,
+            "is_table": True,       # 문단 잇기에서 따로 떼어 두는 덩어리로 다룬다
         })
 
     if not page_elements:
@@ -542,10 +657,16 @@ class PdfAdapter(BaseAdapter):
 
         pages_extracted = []
         total_chars = 0
+        layer_chars = sum(len(p.get_text().strip()) for p in doc)
+        is_scan_doc = (layer_chars / max(1, len(doc))) < 20
+        ctx = None
+        if not is_scan_doc:
+            ctx = DocContext(body_size=body_font_size(doc), repeated=repeated_margin_lines(doc),
+                             use_layout=lr.is_available())
 
         try:
             for p_num, page in enumerate(doc, start=1):
-                p_text = extract_pdf_page(page)
+                p_text = extract_pdf_page(page, ctx)
                 total_chars += len(p_text)
                 pages_extracted.append((p_num, p_text))
 
@@ -565,6 +686,20 @@ class PdfAdapter(BaseAdapter):
                 body = join_pages_with_marks(pages_extracted)
                 final_body = postprocess_markdown(tidy(body))
 
+                # 그림·도해: 분류하고 자리표시를 도해 블록으로 바꾼다(정제가 끝난 뒤에 넣어 블록 글자를 보존)
+                figures = _finish_figures(doc, ctx.figures if ctx else [])
+                final_body = _fill_figure_blocks(final_body, figures)
+
+                low_pages = [n for n, p in enumerate(doc, start=1) if len(p.get_text().strip()) < _LOW_TEXT_CHARS]
+                kept = [f for f in figures if f.kind != fb.KIND_DECOR]
+                notes = []
+                if kept:
+                    notes.append(fb.summarize(figures) + " — 원본 그림과 대조 필요")
+                if low_pages:
+                    notes.append(f"글자 {_LOW_TEXT_CHARS}자 미만 쪽 {len(low_pages)}개(p.{', '.join(map(str, low_pages))})")
+                if ctx and not ctx.use_layout:
+                    notes.append("영역 분류(rapid-layout) 꺼짐 — 제목·그림 처리 일부 생략")
+
                 return ConversionResult(
                     body=final_body,
                     tables="",
@@ -573,8 +708,13 @@ class PdfAdapter(BaseAdapter):
                     conversion_method="native",
                     ocr_required=False,
                     ocr_confidence="unknown",
-                    review_required=False,
+                    review_required=bool(kept),
                     status="success",
+                    unrecognized_areas="; ".join(notes) if notes else "없음",
+                    structural_damage_risk="중간 — 그림·도해 내용은 블록과 그림 파일로 확인" if kept else "낮음",
+                    action_items="도해 블록의 그림 파일을 원본과 대조" if kept else "없음",
+                    extra_metadata={"figures": [{"page": f.page_no, "file": f.file_name, "png": f.png}
+                                                for f in kept]},
                 )
 
             # --- 스캔 PDF 처리: 고해상도 이미지 렌더링 후 OCR 실행 ---

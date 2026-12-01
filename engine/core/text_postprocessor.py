@@ -46,7 +46,7 @@ def page_mark(page_no: int) -> str:
 
 def _is_protected_line(line: str, in_figure_block: bool) -> bool:
     """정제 규칙이 손대면 안 되는 줄 — 쪽 표시와 도해 블록('> [도해 …' 으로 시작해 '>' 줄이 이어지는 묶음)."""
-    if _PAGE_MARK_RE.match(line):
+    if _PAGE_MARK_RE.match(line) or line.startswith("[[FIG:"):
         return True
     if line.startswith("> [도해 "):
         return True

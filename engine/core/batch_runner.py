@@ -37,6 +37,7 @@ from core.metadata_extractor import (
     extract_title,
     is_english_content,
 )
+from core.figure_blocks import IMG_DIR_TOKEN
 from core.text_postprocessor import postprocess_markdown, refine_plain_content
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -49,7 +50,7 @@ import unicodedata
 from core.config import APP_DIR, DEFAULT_OUT_DIR, DEFAULT_REPORT_DIR, SUPPORTED_EXTENSIONS
 
 
-_PAGE_MARK_LINE_RE = re.compile(r"(?m)^<!-- p\.\d+ -->\n?")
+_PAGE_MARK_LINE_RE = re.compile(r"(?m)^<!-- p\.\d+ -->\n?|^> .*\n?")   # 쪽 표시·도해 블록 줄
 
 
 def normalize_path(path_str: str) -> Path:
@@ -247,6 +248,16 @@ def convert_one_file(
 
     # 2. 본문 텍스트 1차 정제 및 가독성 교정 (단락 내 줄바꿈 복원, 어절 끊김 연결)
     res.body = refine_plain_content(res.body)
+
+    # 2-1. 그림·도해 PNG 저장 — 결과 MD 옆 '<MD파일명>_images/' 에 두고 본문은 상대경로로 연결
+    figures = res.extra_metadata.pop("figures", None) or []
+    if figures:
+        img_dir = dst.parent / f"{dst.stem}_images"
+        img_dir.mkdir(parents=True, exist_ok=True)
+        for f in figures:
+            (img_dir / f["file"]).write_bytes(f["png"])
+        res.extra_metadata["figure_count"] = len(figures)
+    res.body = res.body.replace(IMG_DIR_TOKEN, f"{dst.stem}_images")
 
     # 3. 메타데이터 분석 및 추출 (OKF_지식위키 SSOT 규격 연동)
     # 쪽 표시(<!-- p.N -->)는 제목·요약·태그 추출에 끼지 않게 뺀 글로 분석한다

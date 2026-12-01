@@ -1,0 +1,49 @@
+"""장·절 제목 판별과 반복 머리글 (intent 2026-12-01 PDF변환품질개선, 성공 기준 2·8)."""
+import sys
+from pathlib import Path
+
+import fitz
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.pdf_headings import heading_level, is_repeated_margin_block, repeated_margin_lines
+
+
+def test_heading_level_by_font_size():
+    assert heading_level("1. 수출계약", 20, 10) == 3
+    assert heading_level("FTA 원산지증명서 발급 절차", 13, 10) == 4
+    assert heading_level("일반 본문 문장", 10, 10) == 0
+
+
+def test_title_region_gives_low_level_heading_for_body_size_text():
+    assert heading_level("기관발급 vs 자율발급", 10, 10, in_title_region=True) == 5
+
+
+def test_sentences_bullets_and_numbers_are_not_headings():
+    assert heading_level("수출자는 서류를 제출한다.", 20, 10) == 0
+    assert heading_level("• 신청은 관세청에서", 20, 10) == 0
+    assert heading_level("2025. 12.", 20, 10) == 0
+    assert heading_level("www.customs.go.kr", 20, 10) == 0
+    assert heading_level("가" * 70, 20, 10) == 0
+
+
+def _doc_with_running_header(pages=4):
+    doc = fitz.open()
+    for i in range(pages):
+        p = doc.new_page(width=595, height=842)
+        p.insert_text((60, 40), "Customs Guide Book Header", fontsize=9)
+        p.insert_text((60, 400), f"Body text of page {i + 1} is unique here.", fontsize=10)
+        p.insert_text((290, 820), str(i + 1), fontsize=9)
+    return doc
+
+
+def test_repeated_margin_lines_found_and_body_kept():
+    doc = _doc_with_running_header()
+    rep = repeated_margin_lines(doc)
+    assert "CustomsGuideBookHeader" in rep
+    assert is_repeated_margin_block("Customs Guide Book Header", rep)
+    assert not is_repeated_margin_block("Body text of page 1 is unique here.", rep)
+
+
+def test_header_on_two_pages_is_not_repeated():
+    assert "CustomsGuideBookHeader" not in repeated_margin_lines(_doc_with_running_header(pages=2))
