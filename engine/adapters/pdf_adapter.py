@@ -24,7 +24,7 @@ from core import figure_blocks as fb
 from core import layout_regions as lr
 from core import noise_rules, toc_headings
 from core.pdf_headings import (apply_toc_headings, block_font_sizes, body_font_size, heading_level,
-                               is_repeated_margin_block, repeated_margin_lines)
+                               is_repeated_margin_block, repeated_margin_lines, strip_repeated_lines)
 from core.text_cleaner import rows_to_table, tidy
 from core.text_postprocessor import join_pages_with_marks, postprocess_markdown
 from core.korean_spacing_corrector import refine_korean_text
@@ -393,6 +393,10 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
             # 반복 머리글·바닥글, 영역 분류가 본 쪽 가장자리(머리글·쪽 번호·옆 탭)
             if is_repeated_margin_block(btext, ctx.repeated):
                 continue
+            if by1 <= page_h * 0.12 or by0 >= page_h * 0.88:
+                btext = strip_repeated_lines(btext, ctx.repeated)
+                if not btext:
+                    continue
             # 영역 분류가 가장자리 글자로 본 블록이라도 실제로 쪽 가장자리에 있을 때만 뺀다
             # (04 p9: 양식 옆 본문 글자를 aside_text 로 봐서 주소·담당자가 사라졌다)
             at_edge = (by1 <= page_h * 0.12 or by0 >= page_h * 0.88

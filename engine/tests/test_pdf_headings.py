@@ -85,3 +85,10 @@ def test_toc_headings_keep_existing_headings():
     from core.pdf_headings import apply_toc_headings
     out, n = apply_toc_headings("<!-- p.3 -->\n#### 수입통관 안내", [{"title": "수입통관 안내", "level": 1}], [2])
     assert n == 0 and out.endswith("#### 수입통관 안내")
+
+
+def test_strip_repeated_lines_keeps_other_lines():
+    from core.pdf_headings import strip_repeated_lines
+    rep = {"무역보험제도안내"}
+    assert strip_repeated_lines("무역보험 제도안내\n5 -Ⅰ 단기수출보험(선적후)", rep) == "5 -Ⅰ 단기수출보험(선적후)"
+    assert strip_repeated_lines("무역보험 제도안내", rep) == ""

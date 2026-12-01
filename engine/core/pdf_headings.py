@@ -145,6 +145,11 @@ def apply_toc_headings(body: str, entries: list[dict], toc_pages: list[int]) -> 
     return "\n".join(lines), added
 
 
+def strip_repeated_lines(text: str, repeated: set[str]) -> str:
+    """블록에서 반복 머리글 줄만 지운다 — '무역보험 제도안내' + '5 -Ⅰ 단기수출보험' 처럼 묶인 머리글(08번)."""
+    return "\n".join(ln for ln in text.splitlines() if _norm_repeat(ln) not in repeated).strip()
+
+
 def is_repeated_margin_block(text: str, repeated: set[str]) -> bool:
     """블록의 모든 줄이 반복 머리글이면 True."""
     lines = [_norm_repeat(ln) for ln in text.splitlines()]
