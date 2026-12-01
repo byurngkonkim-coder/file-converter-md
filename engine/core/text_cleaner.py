@@ -142,7 +142,8 @@ def rows_to_table(rows: Sequence[Sequence[Any]], force_grid: bool = False) -> st
         headers = [f"열 {i+1}" for i in range(max_cols)]
         padded.insert(0, headers)
     else:
-        headers = [c if c else f"열 {i+1}" for i, c in enumerate(headers)]
+        # 머리칸 일부만 비면 병합된 칸이다 — '열 2' 로 채우면 없는 낱말이 생기므로 비워 둔다
+        headers = [c if c else " " for c in headers]
         padded[0] = headers
 
     divider = ["---"] * max_cols

@@ -63,3 +63,10 @@ def test_page_mark_with_book_page():
 def test_table_separator_survives_refine():
     t = "| 장·절 | 쪽 |\n|---|---|\n| 제목 | 3 |"
     assert refine_plain_content(t) == t
+
+
+def test_merged_header_cells_are_left_blank():
+    from core.text_cleaner import rows_to_table
+    t = rows_to_table([["한국(2025년)", "", "", "품명"], ["8428", "39", "0000", "기타"]])
+    assert t.splitlines()[0] == "| 한국(2025년) |   |   | 품명 |"
+    assert "열 2" not in t
