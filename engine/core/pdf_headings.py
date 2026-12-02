@@ -206,12 +206,17 @@ def clean_toc_entries(entries: list[dict], doc_title: str = "") -> list[dict]:
         key = _norm_repeat(t)
         if len(key) < _MIN_TOC_KEY or _LABEL_ONLY_RE.match(t):
             continue
-        if title_key and (key == title_key or key in title_key):
+        # 문서 제목 자체나 그 앞·뒤 조각(13번 '한·중 FTA /통상'·'가이드북')만 뺀다 —
+        # 제목 가운데 글자인 장 제목(05번 '원산지증명서 기관발급')은 남긴다
+        if title_key and (title_key.startswith(key) or title_key.endswith(key)):
             continue
         if not _NUMBERED_RE.match(t + " ") and (_SENTENCE_TAIL_RE.search(t) or t.count(" ") >= 4):
             continue
         out.append(e)
     return out
+
+
+_PART_LABEL_RE = re.compile(r"^(?:PART|Part|CHAPTER|Chapter)")
 
 
 def apply_toc_headings(body: str, entries: list[dict], toc_pages: list[int]) -> tuple[str, int]:
@@ -231,7 +236,8 @@ def apply_toc_headings(body: str, entries: list[dict], toc_pages: list[int]) -> 
         if m and int(m.group(1)) > last_toc:
             start = i
             break
-    keys = [_norm_repeat(ln.lstrip("#")) for ln in lines]
+    # 장 표지 앞의 'PART 01'·'Chapter 2' 는 차례 항목에 없으므로 떼고 비교한다(05번)
+    keys = [_PART_LABEL_RE.sub("", _norm_repeat(ln.lstrip("#"))) for ln in lines]
 
     def find(key: str, lo: int) -> int | None:
         for i in range(lo, len(lines)):
@@ -265,8 +271,14 @@ def strip_repeated_lines(text: str, repeated: set[str]) -> str:
     return "\n".join(ln for ln in text.splitlines() if _norm_repeat(ln) not in repeated).strip()
 
 
-def is_repeated_margin_block(text: str, repeated: set[str]) -> bool:
-    """블록의 모든 줄이 반복 머리글이면 True."""
+def is_repeated_margin_block(text: str, repeated: set[str], at_margin: bool = False) -> bool:
+    """블록의 모든 줄이 반복 머리글이면 True.
+
+    at_margin(블록이 쪽 위·아래 가장자리에 있음)이면 한 머리글이 두 줄로 접힌 블록도 True(01번 p20).
+    본문 자리의 장 표지 제목('Ⅱ / 중국 AI 산업과 … / 핵심 경쟁력', 13번 p79)은 머리글과 글자가 같아도 남긴다.
+    """
     lines = [_norm_repeat(ln) for ln in text.splitlines()]
     lines = [ln for ln in lines if ln]
-    return bool(lines) and all(ln in repeated for ln in lines)
+    if not lines:
+        return False
+    return all(ln in repeated for ln in lines) or (at_margin and "".join(lines) in repeated)

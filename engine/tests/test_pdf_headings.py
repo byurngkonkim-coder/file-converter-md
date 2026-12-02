@@ -64,6 +64,15 @@ def test_running_header_with_page_number_is_repeated():
     assert is_repeated_margin_block("13 Customs Guide For Investors", rep)
 
 
+def test_running_header_wrapped_into_two_lines_is_repeated():
+    # 01번 p10: 머리글 'Korea Trade-Investment Promotion Agency' 가 한 블록 안에서 두 줄로 접혀 나온다
+    rep = {"KoreaTradeInvestmentPromotionAgency"}
+    assert is_repeated_margin_block("Korea Trade-Investment\nPromotion Agency", rep, at_margin=True)
+    assert not is_repeated_margin_block("Korea Trade-Investment\nPromotion Agency 해외무역관 안내", rep, at_margin=True)
+    # 본문 자리의 장 표지 제목은 머리글과 글자가 같아도 남긴다(13번 p79)
+    assert not is_repeated_margin_block("Korea Trade-Investment\nPromotion Agency", rep)
+
+
 def test_toc_entries_become_headings_after_toc_pages():
     from core.pdf_headings import apply_toc_headings
     body = "\n".join([
@@ -101,6 +110,24 @@ def test_clean_toc_entries_drops_misread_items():
         "❷ 인증/특허지원", "FTA 원산지증명서 기관발급 가이드북", "1. 수입통관은 이렇게 하세요")]
     kept = [e["title"] for e in clean_toc_entries(ents, "FTA 원산지증명서 기관발급 가이드북")]
     assert kept == ["UNI-PASS 활용 준비", "❷ 인증/특허지원", "1. 수입통관은 이렇게 하세요"]
+
+
+def test_toc_entry_inside_doc_title_is_kept_but_title_pieces_dropped():
+    from core.pdf_headings import clean_toc_entries
+    # 05번 PART 02 '원산지증명서 기관발급' 은 문서 제목 가운데 글자지만 실제 장 제목이다
+    ents = [{"title": "원산지증명서 기관발급", "level": 1}]
+    assert len(clean_toc_entries(ents, "FTA 원산지증명서 기관발급 가이드북")) == 1
+    # 13번: 문서 제목의 앞·뒤 조각은 차례 항목이 아니다
+    ents = [{"title": t, "level": 1} for t in ("한·중 FTA /통상", "가이드북")]
+    assert clean_toc_entries(ents, "한·중 FTA /통상 가이드북") == []
+
+
+def test_toc_heading_found_after_part_label():
+    from core.pdf_headings import apply_toc_headings
+    # 05번: 본문 장 표지는 'PART 01 UNI-PASS 활용 준비', 차례 항목은 'UNI-PASS 활용 준비'
+    body = "<!-- p.3 -->\n차례\n<!-- p.5 -->\nPART 01 UNI-PASS 활용 준비\n본문\n"
+    out, added = apply_toc_headings(body, [{"title": "UNI-PASS 활용 준비", "level": 1}], [3])
+    assert added == 1 and "### PART 01 UNI-PASS 활용 준비" in out
 
 
 def test_toc_heading_found_again_when_cursor_passed():

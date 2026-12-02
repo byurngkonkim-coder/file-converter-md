@@ -314,6 +314,41 @@ def _fill_figure_blocks(body: str, figures: list) -> str:
     return re.sub(r"\n{3,}", "\n\n", body)
 
 
+def _fill_undetected_cells(page: Any, tab: Any, grid: list) -> None:
+    """find_tables 가 칸으로 못 잡은 자리(None)의 글자를 채운다 — 표 안 글자 블록은 본문에서 빠지므로
+    그대로 두면 조용히 사라진다(05번 p61 전화번호 '042-714-7535').
+
+    칸 자리 = 같은 열의 다른 칸 x 범위 × 같은 행의 다른 칸 y 범위. 병합된 칸이 이미 덮는 글자는 채우지 않는다.
+    """
+    rows = tab.rows
+    cells = [c for r in rows for c in r.cells if c]
+    words = page.get_text("words")
+    for i, row in enumerate(rows):
+        ys = [c for c in row.cells if c]
+        if not ys or i >= len(grid):
+            continue
+        for j, c in enumerate(row.cells):
+            if c is not None or j >= len(grid[i]):
+                continue
+            xs = [r.cells[j] for r in rows if j < len(r.cells) and r.cells[j]]
+            if not xs:
+                continue
+            x0, x1, y0, y1 = xs[0][0], xs[0][2], ys[0][1], ys[0][3]
+            got = [w[4] for w in words
+                   if x0 <= (w[0] + w[2]) / 2 <= x1 and y0 <= (w[1] + w[3]) / 2 <= y1
+                   and not any(k[0] <= (w[0] + w[2]) / 2 <= k[2] and k[1] <= (w[1] + w[3]) / 2 <= k[3] for k in cells)]
+            if got:
+                grid[i][j] = " ".join(got)
+
+
+def _wrapped_header_spot(b: Any, page_h: float, sizes: dict, body_size: float) -> bool:
+    """두 줄로 접힌 머리글이 놓일 자리인가 — 쪽 위 12% 안에서 시작하거나 아래 12% 안에서 끝나고(01번 p20: 0.088~0.121),
+    글자가 본문보다 크지 않다. 장 표지 제목(03번 p16: 0.075~0.175, 24.8pt)은 머리글과 글자가 같아도 남긴다."""
+    if not (b[1] <= page_h * 0.12 or b[3] >= page_h * 0.88):
+        return False
+    return sizes.get(b[5], 0.0) <= body_size * 1.2
+
+
 def _in_any(rects, x: float, y: float) -> bool:
     return any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in rects)
 
@@ -353,7 +388,18 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
             tab_rects.append(tab.bbox)
             grid = tab.extract()
             if grid:
+                _fill_undetected_cells(page, tab, grid)
                 grid = [[fix(c) if isinstance(c, str) else c for c in row] for row in grid]
+                # 장식 격자를 표로 잡은 것 — 칸 글자가 반복 머리글뿐이면 버린다(01번 p10·66·100)
+                cells = "\n".join(c for row in grid for c in row if isinstance(c, str) and c.strip())
+                if ctx is not None:
+                    inside = [b for b in page.get_text("blocks") if b[4].strip()
+                              and tab.bbox[0] <= (b[0] + b[2]) / 2 <= tab.bbox[2]
+                              and tab.bbox[1] <= (b[1] + b[3]) / 2 <= tab.bbox[3]]
+                    at_margin = bool(inside) and all(
+                        _wrapped_header_spot(b, page_h, sizes, ctx.body_size) for b in inside)
+                    if is_repeated_margin_block(cells, ctx.repeated, at_margin):
+                        continue
                 t_str = rows_to_table(grid)
                 if t_str:
                     bx0, by0, bx1, by1 = tab.bbox
@@ -394,7 +440,7 @@ def extract_pdf_page(page: Any, ctx: DocContext | None = None) -> str:
 
         if ctx is not None:
             # 반복 머리글·바닥글, 영역 분류가 본 쪽 가장자리(머리글·쪽 번호·옆 탭)
-            if is_repeated_margin_block(btext, ctx.repeated):
+            if is_repeated_margin_block(btext, ctx.repeated, _wrapped_header_spot(b, page_h, sizes, ctx.body_size)):
                 continue
             if by1 <= page_h * 0.12 or by0 >= page_h * 0.88:
                 btext = strip_repeated_lines(btext, ctx.repeated)

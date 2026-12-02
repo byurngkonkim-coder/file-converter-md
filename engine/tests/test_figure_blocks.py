@@ -120,3 +120,61 @@ def test_assign_names_uses_caption_and_dedupes():
     block = fb.render_block(figs[0])
     assert block.splitlines()[0] == "> [도해 p.146 — 흐름도] 사전송금 흐름도"
     assert "![사전송금 흐름도](<" in block
+
+
+def test_running_header_inside_decorative_table_is_dropped():
+    # 01번 p10·66·100: 장식 격자를 find_tables 가 표로 잡아 반복 머리글이 표 경로로 새어 나왔다
+    files = glob.glob(str(_SAMPLE_DIR / "01_*.pdf"))
+    if not files:
+        pytest.skip("표본 PDF 없음")
+    import fitz
+    from adapters.pdf_adapter import DocContext, extract_pdf_page
+    from core.pdf_headings import body_font_size, repeated_margin_lines
+
+    doc = fitz.open(files[0])
+    ctx = DocContext(body_size=body_font_size(doc), repeated=repeated_margin_lines(doc), use_layout=False)
+    assert "Korea Trade-Investment" not in extract_pdf_page(doc[9], ctx)
+
+
+def test_chapter_title_matching_running_header_is_kept():
+    # 13번 p79: 본문 자리의 장 표지 제목은 쪽 위 머리글과 글자가 같아도 남긴다
+    files = glob.glob(str(_SAMPLE_DIR / "13_*.pdf"))
+    if not files:
+        pytest.skip("표본 PDF 없음")
+    import fitz
+    from adapters.pdf_adapter import DocContext, extract_pdf_page
+    from core.pdf_headings import body_font_size, repeated_margin_lines
+
+    doc = fitz.open(files[0])
+    ctx = DocContext(body_size=body_font_size(doc), repeated=repeated_margin_lines(doc), use_layout=False)
+    assert "핵심 경쟁력" in extract_pdf_page(doc[78], ctx)
+
+
+def test_text_in_undetected_table_cell_is_kept():
+    # 05번 p61: 문의처 표 2행의 전화번호 칸을 find_tables 가 칸으로 못 잡아(None) 번호가 사라졌다
+    files = glob.glob(str(_SAMPLE_DIR / "05_*.pdf"))
+    if not files:
+        pytest.skip("표본 PDF 없음")
+    import fitz
+    from adapters.pdf_adapter import DocContext, extract_pdf_page
+    from core.pdf_headings import body_font_size, repeated_margin_lines
+
+    doc = fitz.open(files[0])
+    ctx = DocContext(body_size=body_font_size(doc), repeated=repeated_margin_lines(doc), use_layout=False)
+    text = extract_pdf_page(doc[60], ctx)
+    assert "042-714-7535" in text and "042-936-3528" in text
+    assert text.count("042-936-3528") == 1
+
+
+def test_large_section_title_matching_running_header_is_kept():
+    # 03번 p16: 쪽 위에서 시작하는 큰 장 제목(24.8pt)은 두 줄로 접혀도 머리글로 보지 않는다
+    files = glob.glob(str(_SAMPLE_DIR / "03_*.pdf"))
+    if not files:
+        pytest.skip("표본 PDF 없음")
+    import fitz
+    from adapters.pdf_adapter import DocContext, extract_pdf_page
+    from core.pdf_headings import body_font_size, repeated_margin_lines
+
+    doc = fitz.open(files[0])
+    ctx = DocContext(body_size=body_font_size(doc), repeated=repeated_margin_lines(doc), use_layout=False)
+    assert "수출지원사업 통합 안내" in extract_pdf_page(doc[15], ctx)

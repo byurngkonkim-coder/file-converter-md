@@ -6,6 +6,7 @@
 
 측정 항목(파일별) — intent 2026-12-01 PDF변환품질개선 성공 기준과 같은 번호:
     word_match / number_match  : PDF 낱말·숫자가 MD 에 들어 있는 비율(개수 기준)          → 기준 10
+    *_body                     : 위 값에서 변환기가 일부러 지우는 반복 머리글·쪽 옆 탭 줄을 원문에서도 뺀 값
     page_marks / text_pages    : <!-- p.N --> 주석 수 / 글자가 있는 쪽 수                  → 기준 1
     toc_entries / toc_found    : 차례 항목 수 / 그 가운데 MD 제목 줄로 들어간 수          → 기준 2
     headings                   : 본문 안 제목 줄 수(변환기 틀 제목 제외)
@@ -106,7 +107,8 @@ def measure(pdf: Path, md_path: Path) -> dict:
         if t and any(t in h or h in t for h in heading_norms if h):
             toc_found += 1
 
-    md_lines_norm = Counter(_norm(ln) for ln in body.splitlines())
+    # 제목(#)·장·절 목차 표(|)·도해 블록(>) 줄은 머리글과 글자가 같아도 본문 구조라 세지 않는다
+    md_lines_norm = Counter(_norm(ln) for ln in body.splitlines() if not ln.lstrip().startswith(("#", "|", ">")))
     repeated = sum(md_lines_norm[c] for c in _header_candidates(doc))
 
     def fm_get(key: str) -> str:
@@ -125,6 +127,8 @@ def measure(pdf: Path, md_path: Path) -> dict:
         "word_match": _match_ratio(_WORD_RE.findall(pdf_text), _WORD_RE.findall(body)),
         "word_match_body": _match_ratio(_WORD_RE.findall(pdf_text_body), _WORD_RE.findall(body)),
         "number_match": _match_ratio(_NUM_RE.findall(pdf_text), _NUM_RE.findall(body)),
+        # 쪽 옆 탭('PART 01~04', 05번)처럼 일부러 지운 줄의 숫자를 원문에서도 뺀 값
+        "number_match_body": _match_ratio(_NUM_RE.findall(pdf_text_body), _NUM_RE.findall(body)),
         "page_marks": len(_PAGE_MARK_RE.findall(body)),
         "headings": len(body_headings),
         "toc_entries": len(entries),
@@ -158,10 +162,10 @@ def run(pdf_dir: Path, md_dir: Path, out: Path | None) -> list[dict]:
 
 
 def _print(rows: list[dict]) -> None:
-    print("파일 | 쪽 | 낱말 | 숫자 | 쪽표지/글자쪽 | 제목 | 차례복원 | 그림 | 가짜표 | 반복머리글 | 제목불량 | 날짜=변환일 | 불량태그")
+    print("파일 | 쪽 | 낱말 | 숫자(머리글 뺀) | 쪽표지/글자쪽 | 제목 | 차례복원 | 그림 | 가짜표 | 반복머리글 | 제목불량 | 날짜=변환일 | 불량태그")
     for r in rows:
         print(
-            f"{r['file'][:2]} | {r['pages']} | {r['word_match']:.3f} | {r['number_match']:.3f} | "
+            f"{r['file'][:2]} | {r['pages']} | {r['word_match']:.3f} | {r['number_match']:.3f}({r['number_match_body']:.3f}) | "
             f"{r['page_marks']}/{r['text_pages']} | {r['headings']} | {r['toc_found']}/{r['toc_entries']} | "
             f"{r['image_links']} | {r['fake_tables']} | {r['repeated_header_lines']} | "
             f"{'예' if r['meta_title_bad'] else '-'} | {'예' if r['meta_written_is_converted'] else '-'} | {len(r['meta_bad_tags'])}"
@@ -171,7 +175,7 @@ def _print(rows: list[dict]) -> None:
 def compare(before: Path, after: Path) -> None:
     b = {r["file"]: r for r in json.loads(before.read_text(encoding="utf-8"))}
     a = {r["file"]: r for r in json.loads(after.read_text(encoding="utf-8"))}
-    print("파일 | 낱말 전→후(차) | 머리글 뺀 낱말 전→후(차) | 숫자 전→후 | 쪽표지 | 제목 전→후 | 차례복원 | 그림 | 가짜표 전→후 | 반복머리글 전→후")
+    print("파일 | 낱말 전→후(차) | 머리글 뺀 낱말 전→후(차) | 숫자 전→후 | 머리글 뺀 숫자 후 | 쪽표지 | 제목 전→후 | 차례복원 | 그림 | 가짜표 전→후 | 반복머리글 전→후")
     for f, ra in a.items():
         rb = b.get(f)
         if not rb:
@@ -183,7 +187,7 @@ def compare(before: Path, after: Path) -> None:
         print(
             f"{f[:2]} | {rb['word_match']:.3f}→{ra['word_match']:.3f} ({dw:+.3f}) | "
             f"{wb_b:.3f}→{wb_a:.3f} ({dwb:+.3f}){flag} | "
-            f"{rb['number_match']:.3f}→{ra['number_match']:.3f} | {ra['page_marks']}/{ra['text_pages']} | "
+            f"{rb['number_match']:.3f}→{ra['number_match']:.3f} | {ra.get('number_match_body', ra['number_match']):.3f} | {ra['page_marks']}/{ra['text_pages']} | "
             f"{rb['headings']}→{ra['headings']} | {ra['toc_found']}/{ra['toc_entries']} | {ra['image_links']} | "
             f"{rb['fake_tables']}→{ra['fake_tables']} | {rb['repeated_header_lines']}→{ra['repeated_header_lines']}"
         )
